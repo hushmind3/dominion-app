@@ -2,6 +2,11 @@ package com.dominion.mobile.data.remote
 
 import android.content.Context
 import com.dominion.mobile.data.local.EncryptedRecordStore
+import com.dominion.mobile.data.remote.engine.EngineConnectionRepository
+import com.dominion.mobile.data.remote.engine.EngineConnectionStore
+import com.dominion.mobile.data.remote.engine.ProbeResult
+import com.dominion.mobile.data.remote.engine.engineConnectionMode
+import com.dominion.mobile.data.remote.engine.localAccountIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -214,14 +219,26 @@ data class CloudAccountSnapshot(
     val models: List<CloudModel> = emptyList()
 )
 
-class CloudAccountRepository(context: Context) {
+class CloudAccountRepository(
+    context: Context,
+    private val engineStore: EngineConnectionStore = EngineConnectionStore(context.applicationContext),
+    private val engineConnection: EngineConnectionRepository = EngineConnectionRepository(engineStore)
+) {
     private val appContext = context.applicationContext
     private val store = EncryptedRecordStore(appContext, "dominion_cloud_session", MobileSession::class.java)
     private val lock = Mutex()
-    /** Verified account from encrypted mobile session; no network or token is exposed. */
+    /** Verified account from encrypted mobile session; no network or token is exposed.
+     * Local engine mode applies only when there is no cloud session at all:
+     * the account id is then "local:<deviceId>" (no hardware identifier). */
     fun savedAccountId():String? = runCatching{
-        loadSession()?.verifiedAccountId?.takeIf{it.isNotBlank()}
+        val cloud=loadSession()
+        if(cloud!=null)cloud.verifiedAccountId?.takeIf{it.isNotBlank()}
+        else engineStore.load()?.let{localAccountIdentity(it.deviceId)}
     }.getOrNull()
+    private fun cloudSession():MobileSession?=runCatching{loadSession()}.getOrNull()
+    /** True when any cloud login record exists (including a pending sign-in). */
+    internal fun hasCloudSession():Boolean=cloudSession()!=null
+    private fun localMode():Boolean=engineConnectionMode(cloudSession()!=null,engineStore.load()!=null)=="local"
     private val api = Retrofit.Builder().baseUrl("$CLOUD_ORIGIN/")
         .client(OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).connectTimeout(15,TimeUnit.SECONDS)
@@ -312,7 +329,15 @@ class CloudAccountRepository(context: Context) {
     // A network interruption does not log out a verified local account.
     // A confirmed server expiry/revocation is handled by the login screen.
     internal suspend fun maintainSession():String=withContext(Dispatchers.IO){lock.withLock{
-        val pair=loadSession() ?: return@withLock "disconnected"
+        val pair=loadSession()
+        if(pair==null){
+            // Local engine mode: probe /api/health with the stored bearer.
+            return@withLock when(engineConnection.probe()){
+                ProbeResult.Connected, ProbeResult.Offline -> "approved"
+                ProbeResult.Revoked -> "revoked"
+                ProbeResult.Unpaired -> "disconnected"
+            }
+        }
         if(pair.verifiedAccountId.isNullOrBlank())return@withLock "pending"
         try{mobileStatus(pair).status}catch(e:retrofit2.HttpException){
             if(e.code()==410)"expired" else throw e
@@ -325,7 +350,18 @@ class CloudAccountRepository(context: Context) {
     suspend fun refresh():CloudAccountSnapshot=refresh(includeUsage=true)
     private suspend fun refresh(includeUsage:Boolean): CloudAccountSnapshot = withContext(Dispatchers.IO) {
         lock.withLock {
-            val pair = loadSession() ?: return@withLock CloudAccountSnapshot()
+            val pair = loadSession()
+            if (pair == null) {
+                // Local engine mode: verified by /api/health, offline keeps the session.
+                return@withLock when (engineConnection.probe()) {
+                    ProbeResult.Connected, ProbeResult.Offline ->
+                        engineConnection.current()?.let {
+                            CloudAccountSnapshot(status = "approved", accountId = localAccountIdentity(it.deviceId))
+                        } ?: CloudAccountSnapshot()
+                    ProbeResult.Revoked -> CloudAccountSnapshot(status = "revoked")
+                    ProbeResult.Unpaired -> CloudAccountSnapshot()
+                }
+            }
             val auth = "Bearer ${pair.token}"
             val status = try { mobileStatus(pair) } catch (e: retrofit2.HttpException) {
                 if (e.code() == 410) {
@@ -399,6 +435,9 @@ class CloudAccountRepository(context: Context) {
      * token is never returned to UI state, logs, exports or notifications. */
     internal suspend fun <T> withSessionToken(block:suspend (String)->T):T =
         withContext(Dispatchers.IO){
+            // Cloud-only capabilities are never silently sent to the local engine
+            // (and cloud tokens are never sent to the engine).
+            if(localMode())throw IllegalStateException("로컬 연결에서는 지원되지 않습니다")
             val snapshot=lock.withLock{
                 if(savedAccountId()==null)approved()
                 val pair=requireNotNull(loadSession()){"DOMINION Cloud login required"}
@@ -484,9 +523,15 @@ class CloudAccountRepository(context: Context) {
      * every completion. Do not perform redundant status/me/catalog requests per
      * model step; refresh/selection still check the real account and model list. */
     suspend fun completeForMobile(model:String,messages:List<CloudChatMessage>,maxTokens:Int=512,nativeTools:List<String>?=null):CloudCompletion =
-        withSessionToken{token->
-            val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools).validated()
-            api.complete("Bearer "+token,request).verified(request.model)
+        withContext(Dispatchers.IO){
+            if(localMode()){
+                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools).validated()
+                return@withContext engineConnection.complete(request).verified(request.model)
+            }
+            withSessionToken{token->
+                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools).validated()
+                api.complete("Bearer "+token,request).verified(request.model)
+            }
         }
 
     /** The phone transmits only bounded microphone PCM. STT/TTS models run in
@@ -684,7 +729,12 @@ class CloudAccountRepository(context: Context) {
 
     suspend fun disconnect(): CloudAccountSnapshot = withContext(Dispatchers.IO) {
         lock.withLock {
-            val pair = loadSession() ?: return@withLock CloudAccountSnapshot()
+            val pair = loadSession()
+            if (pair == null) {
+                // Local mode: best-effort engine revoke + immediate local clear.
+                engineConnection.disconnect()
+                return@withLock CloudAccountSnapshot()
+            }
             // Revoke this mobile account session.
             check(api.disconnect("Bearer ${pair.token}", emptyMap()).status == "revoked")
             store.clear()

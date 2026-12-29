@@ -159,6 +159,8 @@ const en: Record<LocaleKey, string> = {
   'ops.perTool.none': 'No tools require approval.',
   'ops.gateway': 'Gateway access',
   'ops.gateway.desc': 'The default address is 127.0.0.1:4317. Remote binding requires a separate admin token.',
+  'ops.advancedDev': 'Advanced · developer tools',
+  'ops.advancedDev.desc': 'Inspect developer-facing metrics such as model calls, token usage and internal rounds, and run the native agent directly.',
   'ops.adminToken': 'Admin token for this browser',
   'ops.applyToken': 'Apply to this window',
   'ops.language': 'Language',

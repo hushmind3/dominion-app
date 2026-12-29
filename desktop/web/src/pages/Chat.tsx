@@ -7,9 +7,7 @@ import {ChatRichText} from '../components/ChatRichText'
 import {usePersistentConversationToggle,usePersistentReasoningEffort,usePersistentKoreanReasoning} from '../hooks/usePersistentConversationPreference'
 import {compatibleConversationEffort,conversationThinking,resetConversationThinking} from '../conversationPreferences'
 import {groupChatTurns} from '../utils/chatTurns'
-import {TokenUsage} from '../components/TokenUsage'
 import {ExecutionPermissions} from '../components/ExecutionPermissions'
-import {ConversationSwitch} from '../components/WorkspaceShell'
 import {VoiceButton} from '../components/VoiceButton'
 import {createPortal} from 'react-dom'
 import {Button,TextInput,TextArea,SelectInput} from '../components/Primitives'
@@ -45,7 +43,7 @@ const formatBytes=(bytes:number)=>{
  const gb=Number(bytes||0)/1024/1024/1024
  return gb>=1?gb.toFixed(1)+' GB':Math.max(0,Math.round(Number(bytes||0)/1024/1024))+' MB'
 }
-export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,onSession,openModels,openSettings,switchMode,active=true}:{sessionId?:string;initialAgent?:string;initialProvider?:string;initialModel?:string;onSession:(x:string|undefined)=>void;openModels:()=>void;openSettings:()=>void;switchMode:(mode:'chat'|'rooms')=>void;active?:boolean}){
+export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,onSession,openModels,openSettings,active=true}:{sessionId?:string;initialAgent?:string;initialProvider?:string;initialModel?:string;onSession:(x:string|undefined)=>void;openModels:()=>void;openSettings:()=>void;active?:boolean}){
  const loc=useLocale()
  const sessions=useRemote<ChatSession[]>('/api/sessions',[],active);
  const agents=useRemote<Agent[]>('/api/agents',[],active);
@@ -60,8 +58,6 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
  const transcript=useRemote<ChatMessage[]>(current?'/api/sessions/'+encodeURIComponent(current)+'/messages':null,[],active);
  const messages=transcript.value
  const turns=useMemo(()=>groupChatTurns(messages),[messages])
- const messageUsage=useMemo(()=>messages.reduce((sum,message)=>sum+(Number(message.metadata?.usage?.totalTokens)||0),0),[messages])
- const [serverUsage,setServerUsage]=useState<{totalTokens?:number;promptTokens?:number;cachedPromptTokens?:number|null;completionTokens?:number;calls?:number;estimatedCalls?:number}>({});
  const approvals=useRemote<Approval[]>('/api/approvals',[],active);
  const [input,setInput,adoptNewSession]=useChatDraft(current);
  const [agentChoice,setAgentChoice]=useState<{scope?:string;id:string}>();
@@ -232,8 +228,6 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
  const showOptimisticOwner=Boolean(optimisticOwner?.sessionId===current&&!ownerReceived&&(busy||optimisticOwner?.persistedId||savedMessageId));
  const slashItems=slashOpen?slashCandidates(input,agents.value,models):[];
  const transcriptRevision=JSON.stringify([messages.at(-1)?.id,messages.length,showOptimisticOwner,busy&&viewingTurn,viewingTurn?live.length:0,viewingTurn?thought.length:0,viewingTurn?toolStatus:'',approval?.id]);
- const usageRevision=JSON.stringify([messages.at(-1)?.id,messages.length]);
- useEffect(()=>{if(!current){setServerUsage({});return}let alive=true;get<typeof serverUsage>('/api/sessions/'+encodeURIComponent(current)+'/usage').then(usage=>{if(alive)setServerUsage(usage)}).catch(()=>{});return()=>{alive=false}},[current,usageRevision])
  const alertMessage=error||transcript.error||translateError(job.error||'');
  const visibleAlert=alertMessage&&!(dismissedError?.session===current&&dismissedError?.message===alertMessage)?alertMessage:'';
  const [moreBelow,setMoreBelow]=useState(false);
@@ -644,7 +638,6 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
   <div className="relative flex min-h-0 min-w-0 flex-col">
    <header className="chat-header relative flex h-13 shrink-0 items-center justify-between gap-2 border-b border-divider bg-surface px-4">
     <Button size="icon" variant="ghost" onClick={()=>setShowHistory(x=>!x)} title={showHistory?t('chat.listCollapse'):t('chat.listExpand')} aria-label={showHistory?t('chat.listCollapse'):t('chat.listExpand')}><Menu size={18}/></Button>
-    <ConversationSwitch mode="chat" onChange={switchMode}/>
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
      <div className="chat-model-controls relative flex min-w-0 items-center gap-1">
       <SelectInput aria-label={t('chat.selectProvider')} title={selectedProvider?.name||t('chat.autoProvider')} value={providerId} onChange={e=>{if(e.target.value)setRoute(e.target.value,'');else{setOverride(undefined);if(initialProvider)onSession(undefined)}}} className="!w-[124px] !pl-1.5 !border-0 !bg-transparent !py-1 !pr-6 !text-ui-xs"><option value="" disabled>{t('chat.selectProvider')}</option>{providers.value.filter(p=>p.enabled).map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</SelectInput>
@@ -667,7 +660,6 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
      </div>
     </div>
     <div className="flex shrink-0 items-center gap-1">
-     {(serverUsage.totalTokens||messageUsage)>0&&<details className="relative hidden text-ui-xs text-muted sm:block" data-session-usage><summary className="cursor-pointer list-none rounded-lg px-2 py-2 hover:bg-surface-warm focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">사용량</summary><div className="absolute right-0 top-full z-40 mt-2 w-72 rounded-xl border border-divider bg-surface-raised p-4 shadow-panel"><strong className="block text-ink-soft">현재 대화 사용량</strong><TokenUsage usage={{...serverUsage,totalTokens:serverUsage.totalTokens||messageUsage,estimated:Boolean(serverUsage.estimatedCalls)}} className="mt-2 block leading-6"/>{typeof serverUsage.calls==='number'&&<p className="mt-2">모델 호출 {serverUsage.calls.toLocaleString()}회</p>}<p className="mt-2 leading-5">답변 아래 사용량·작업 내역에서 모델별 입력·캐시·출력을 확인할 수 있습니다.</p></div></details>}
 
      
      <Button size="icon" variant="ghost" title={t('chat.modelManage')} aria-label={t('chat.modelManage')} onClick={openModels}><Cpu size={18}/></Button>

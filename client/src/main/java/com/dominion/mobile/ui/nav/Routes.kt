@@ -23,6 +23,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val ACCOUNT = "account"
     const val CLOUD_ACCOUNT = "cloud-account"
+    const val ENGINE_CONNECT = "engine-connect"
     const val NOTIFICATIONS = "notifications"
     const val APPEARANCE = "appearance"
     const val LANGUAGE = "language"

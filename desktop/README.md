@@ -1,13 +1,12 @@
 # DOMINION
 
 **A local-first AI desktop workspace built with Rust and Tauri.**  
-Chat naturally without forced coding clutter, run multi-persona rooms with 9+ models, or hand over real file and shell work behind explicit approval gates—using your own cloud API keys or local models.
+Chat naturally with your own 1:1 personal assistant without forced coding clutter, or hand over real file and shell work behind explicit approval gates—using your own cloud API keys or local models. The Android app can connect directly to your home PC with one-time QR pairing.
 
-[Website](https://dominionai.kr) · [Releases](https://github.com/hushmind3/dominion/releases) · [한국어 README](./README.ko.md)
+[Website](https://dominionai.kr) · [Releases](https://github.com/hushmind3/dominion-app/releases) · [한국어 README](./README.ko.md)
 
 <p align="center">
-  <img src="docs/01-multi-agent-room.webp" alt="Multi-agent room" width="48%" />
-  <img src="docs/02-chat-workspace.webp" alt="Workspace chat" width="48%" />
+  <img src="docs/02-chat-workspace.webp" alt="Workspace chat" width="72%" />
 </p>
 
 ---
@@ -19,8 +18,10 @@ Most AI interfaces trap you between shallow web chat tabs and hyper-aggressive c
 - **Clean Chat vs. Agent Mode**  
   Casual conversations stay fast and focused—no dumping dozens of tool schemas or dragging old coding tasks into a simple greeting. Switch into Agent mode only when you actually want the model to inspect files, run commands, or use tools.
 
-- **Multi-Agent Rooms (9+ Participants)**  
-  Put different models and personas in the same room. Each participant keeps its own persona, read cursor, and turn tracking in local SQLite, so late replies don't derail or hallucinate over newer messages.
+- **1:1 Personal Assistant**  
+  The product focuses on a single assistant experience. Group rooms (multi-agent rooms) are not exposed in the app; the interface stays simple and intuitive.
+- **Home PC + Phone**  
+  The Android app pairs with this PC through a one-time QR code over Tailscale Serve (or a manual address + device token) and keeps a per-device bearer credential hashed on the PC.
 
 - **Local & Cloud Freedom**  
   Bring your own **OpenAI / Anthropic / OpenAI-compatible** API keys, or run completely offline with **Ollama, llama.cpp, LM Studio, or Apple MLX**.
@@ -36,7 +37,7 @@ Most AI interfaces trap you between shallow web chat tabs and hyper-aggressive c
 ## Quick Start
 
 ### Desktop App (Recommended)
-Download the latest installer from [**GitHub Releases**](https://github.com/hushmind3/dominion/releases):
+Download the latest installer from [**GitHub Releases**](https://github.com/hushmind3/dominion-app/releases):
 - **macOS (Apple Silicon):** `.dmg`
 - **Windows (x64):** `.exe` (NSIS installer)
 
@@ -46,8 +47,8 @@ Download the latest installer from [**GitHub Releases**](https://github.com/hush
 Make sure **Rust** and **Node.js** are installed, then run:
 
 ```bash
-git clone https://github.com/hushmind3/dominion.git
-cd dominion
+git clone https://github.com/hushmind3/dominion-app.git
+cd dominion-app/desktop
 ./start-dominion.command
 ```
 
@@ -62,7 +63,7 @@ DOMINION pairs a **Rust** execution core (`crates/`) with a **TypeScript / React
 - Designed for long-running sessions with bounded working views and stable prefixes (measured up to ~83% lower wire traffic over 100-turn mock runs compared to unbounded replay).
 - Crash-safe turn idempotency, explicit permission gates, and honest telemetry (unknown provider metrics stay `unknown`, never fabricated).
 
-For deeper technical details and architecture notes, check [`docs/`](./docs) and [Releases](https://github.com/hushmind3/dominion/releases).
+For deeper technical details and architecture notes, check [`docs/`](./docs) and [Releases](https://github.com/hushmind3/dominion-app/releases).
 
 ---
 

@@ -1,0 +1,63 @@
+# DOMINION v1.0.0 — PC·Android 한 세트 릴리즈 노트
+
+기준일: 2026-12-30
+
+## 버전 대응표
+
+| 제품 | 버전 | 확인 위치 |
+|---|---|---|
+| PC 본체 (`desktop/`) | **v1.0.0** | `desktop/Cargo.toml`, `desktop/Cargo.lock`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`, `desktop/src-tauri/tauri.conf.json`, `desktop/web/package.json`, `desktop/web/package-lock.json` |
+| Android (`client/`, `com.dominion.mobile`) | **versionName 1.0.0 / versionCode 1** | `client/build.gradle.kts` |
+
+## 사용자에게 보이는 변경
+
+- **1:1 개인 비서 중심 UI**: 기본 내비게이션과 대화 화면에서 그룹 대화(멀티 에이전트 룸) 진입점을 제거했습니다. 기존 룸 페이지·백엔드 코드는 삭제하지 않았지만 기본 UI에는 노출되지 않으며 `#/rooms`는 대화 화면으로 돌아갑니다.
+- **개발자 지표 숨김**: 기본 대화 화면의 세션 사용량/토큰·캐시 지표와 답변별 실행 사용량 패널을 제거했습니다. 홈 화면의 실행 콘솔·네이티브 에이전트 패널은 **설정 → 고급 설정 보기(고급 · 개발자 도구)** 안으로 이동했습니다.
+- **집 PC 연결(로컬 엔진 모드, Android)**: 가입 없이 홈 PC의 DOMINION 엔진에 연결합니다.
+  - 1회용 QR(`dominion-pair/v1`) 스캔·사진에서 읽기·주소/코드 직접 입력·
+  - PC에서 발급한 주소+기기 토큰 수동 입력·
+  - `GET /api/health` 베어러 확인, 60초 세션 프로브, 401 `revoked`/`unauthorized` 시 저장 세션 제거, 오프라인에서는 세션 유지.
+- **엔진 API(PC)**: 공개 리스너(`127.0.0.1:4317`)에 `/api/health`(베어러 선택 검증) · `POST /api/pair/start` · `GET /api/pair/status` · `POST /api/pair/revoke` · `POST /v1/chat/completions`를 추가했습니다. 별도 관리 리스너(`127.0.0.1:4318`, `DOMINION_ADMIN_PORT`로 변경 가능, Serve 비노출)에 `/api/pair/code` · `/api/engine/devices/token` · `/api/pair/pending` · `/api/pair/approve` · `/api/engine/devices` · `/api/engine/devices/{device_id}/revoke`를 추가했습니다.
+- **보안**: 페어링 코드·폴 토큰·기기 토큰은 SHA-256 해시로만 저장하며 평문 기기 토큰은 승인 직후 첫 상태 응답 1회에만 전달됩니다. QR에는 `pair_` 코드만 들어갑니다. 공개 리스너에는 관리 라우트가 등록되지 않아 Serve 경로로 호출하면 404입니다.
+- **라이선스**: 저장소 루트에 MIT `LICENSE`를 추가했습니다.
+
+## Android 전송 보안 결정 (TAILSCALE-PLAN Step 3)
+
+- `AndroidManifest.xml`의 `android:usesCleartextTraffic="true"`를 **유지**합니다.
+- 대신 앱의 단일 관문 `EngineUrlPolicy`가 모든 엔진 요청 URL을 검사합니다.
+  - `http://`는 RFC1918 사설 IPv4 + 명시 포트 + 사용자가 고급 설정에서 LAN 허용을 켠 경우에만 허용합니다.
+  - tailnet CGNAT(`100.64.0.0/10`)·공인 IP·일반 도메인의 평문 `http`, `ws://`/`wss://` 입력, userinfo·쿼리·프래그먼트·제어문자·200자 초과는 항상 거부합니다.
+  - `https://*.ts.net`(포트 없음/443)만 QR 기본 등급이며, 사용자 지정 HTTPS 도메인은 수동 입력 경로에서만 허용합니다.
+  - 이 규칙은 `EngineContractTest`로 고정했습니다.
+
+## Google Play 제출 체크리스트
+
+- **버전**: `versionName "1.0.0"`, `versionCode 1`. 업로드 키·Play 앱 서명은 저장소 밖(Play Console/CI 비밀)에서 별도 설정합니다.
+- **Data safety**: 로컬(집 PC 직결/Tailscale Serve) 모드에서는 개발자 서버로 데이터를 전송하지 않습니다. DOMINION Cloud 옵션을 사용할 때만 Google 로그인과 Cloudflare(`cloud-relay`)로 요청이 전송됩니다.
+- **권한·백업**: 새 dangerous 권한을 추가하지 않았습니다(기존 INTERNET·CAMERA 사용). `allowBackup="false"` 유지.
+- **문의·개인정보**: Play 등록 연락처 예: `support@dominionai.kr`, 개인정보처리방침 `https://dominionai.kr/privacy.html` (2026-12-30 HTTP 200 확인). 전화번호·실명 등 개인 연락처는 스토어에 노출하지 않습니다.
+- **무료·오픈소스**: 앱·저장소는 MIT. 서버 무료 추론은 공급자 무료 한도 내에서만 제공하며 유료 자동 결제를 사용하지 않습니다. 스토어 문구에 "무료"를 보장처럼 쓰지 않습니다.
+- **실기기 확인 필요**: Android 12(minSdk 32) 1대 + 최신 1대에서 Step 1·2 수용 기준(수동 URL+토큰 연결, QR 페어링, PC 승인, 해제 후 401)을 실기기로 재확인해야 합니다.
+
+## 검증 상태 (2026-12-30)
+
+| 항목 | 결과 |
+|---|---|
+| desktop web 계약 테스트 15종, typecheck, build, `test:frontend-fast` | 통과 |
+| desktop SDK 테스트 21개 | 통과 |
+| desktop Rust 테스트(core/algorithms/harness/agent-sdk/events/jobs/worker check/e2e) + 아키텍처·릴리즈 계약 검사 | 통과 |
+| 새 엔진 페어링·채팅 브리지 Rust 단위 테스트 12개 | 통과 |
+| `native-ux.browser.mjs` 브라우저 스모크 | 통과 |
+| 실제 엔진 바이너리 + 관리/공개 포트 수동 HTTP 검증(토큰 발급→health 인증→QR 시작/승인/1회 토큰→재사용 409→재조회 410→공개 포트 관리 라우트 404→revoke 후 401 revoked) | 통과 |
+| Android `:client:assembleDebug :client:testDebugUnitTest` (JVM 233개, 새 엔진 테스트 18개 포함) | 통과 (debug APK 생성) |
+| `check-release-contract.mjs` (v1.0.0) | 통과 |
+| 실제 Tailscale Serve(`*.ts.net`) 경유 실기기 검증 | 미실행 (이 환경에 tailnet·실기기 없음) |
+| Android emulator instrumentation 잡 | 미실행 |
+| macOS `.dmg`/Windows `.exe` 설치 파일 빌드·서명 | 미실행 (저장소에 `release.yml` 없음, 서명/공증은 별도 결정) |
+
+## 남은 출시 전 작업
+
+1. 실제 tailnet에서 `tailscale serve --bg 4317` 구성 후 실기기 2대로 Step 1·2 수용 기준 확인.
+2. Play 업로드 키·서명 구성 및 Data safety 폼 입력.
+3. PC 설치 파일 빌드·서명(예산 결정) 및 릴리스 워크플로 정비.
+4. GitHub의 `docs/SET-LAUNCH-PLAN.md` 체크박스는 실제 배포·실기기 검증 후 갱신.

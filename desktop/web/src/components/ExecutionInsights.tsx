@@ -64,7 +64,6 @@ export function ToolActivity({calls,executionId,actor}:{calls:{id?:string;name?:
   </summary>
   {expanded&&<div className="space-y-2 pl-6 pb-2">
    {calls.map((call,index)=><div key={call.id||index}><strong className="font-medium text-ink-soft">{toolLabel(call.function?.name||call.name)}</strong><p className="mt-1">{toolDescription(call.function?.name||call.name)}</p></div>)}
-   {executionId&&<ExecutionInsights executionId={executionId} compact/>}
   </div>}
  </details>
 }

@@ -123,29 +123,27 @@ try{
  await activity.locator('summary').click()
  await activity.getByText('인터넷 검색',{exact:true}).waitFor()
  await activity.locator('summary').click()
- // Usage must fit a narrow window even when expanded inside the message actions.
+ // Default chat must not expose developer metrics (token counts, cache, session usage).
  const closeHistory=page.getByRole('button',{name:'대화 목록 접기',exact:true}).filter({visible:true})
  if(await closeHistory.count())await closeHistory.click()
  await page.setViewportSize({width:390,height:844})
- const usage=page.locator('[data-execution-insights]').last()
- await usage.getByRole('button',{name:'사용량·작업 내역',exact:true}).click()
- await usage.getByText('모델별 사용량',{exact:true}).waitFor()
- assert.equal(await usage.getByText('하네스 판단과 복구 기록',{exact:true}).count(),0,'사용량 조회가 내부 진단까지 펼치면 안 됨')
- const fit=await usage.evaluate(element=>({width:element.getBoundingClientRect().width,parent:element.parentElement.getBoundingClientRect().width,scroll:element.scrollWidth,client:element.clientWidth}))
- assert.ok(fit.width<=fit.parent+1&&fit.scroll<=fit.client+1,'펼친 사용량이 좁은 대화 본문에서 가로로 넘치면 안 됨: '+JSON.stringify(fit))
- await usage.getByRole('button',{name:'사용량·작업 내역',exact:true}).click()
+ assert.equal(await page.locator('[data-session-usage]').count(),0,'기본 대화 화면에 세션 사용량 지표가 없어야 함')
+ assert.equal(await page.locator('[data-message-role=assistant] [data-execution-insights]').count(),0,'기본 대화 답변에 개발자용 사용량 지표가 없어야 함')
  await page.setViewportSize({width:1440,height:1000})
  console.log(JSON.stringify({wireMetrics:{plainChatCalls:chatRequests.length,plainChatTools:chatRequests.map(body=>body.tools?.length||0),searchModelCalls:searchCalls.length,searchTools:searchCalls[0].tools.length,searchRequests:searches,searchRequestBytes:Buffer.byteLength(JSON.stringify(searchCalls[0]))}}))
  await page.screenshot({path:join(results,'02-chat-desktop.png'),fullPage:true})
  for(const width of [1440,1280]){
   await page.setViewportSize({width,height:1000})
-  for(const route of ['models','rooms','chat']){
+  for(const route of ['models','chat']){
    await page.goto(base+'/#/'+route+(route==='chat'?'?session='+sessionId:''))
    if(route==='chat')await page.locator('textarea.conversation-composer-input').waitFor()
-   else if(route==='models')await page.getByRole('dialog',{name:'설정',exact:true}).waitFor()
-   else await page.locator('.rooms-app').waitFor()
+   else await page.getByRole('dialog',{name:'설정',exact:true}).waitFor()
    await page.screenshot({path:join(results,route+'-'+width+'.png'),fullPage:true})
   }
+  // Group rooms are excluded from the product: the old route falls back to chat.
+  await page.goto(base+'/#/rooms')
+  await page.locator('textarea.conversation-composer-input').waitFor()
+  assert.equal(await page.locator('.rooms-app').count(),0,'기본 UI에 그룹 대화(멀티 에이전트 룸)가 노출되면 안 됨')
  }
  await stop();await start()
  assert.equal((await api('/api/sessions')).length,1)

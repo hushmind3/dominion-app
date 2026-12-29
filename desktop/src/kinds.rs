@@ -120,6 +120,11 @@ pub mod budget {
     pub const BUDGET_TREE: &str = "budget_tree";
 }
 
+pub mod engine {
+    /// A paired phone/device credential for the local engine (token hash only).
+    pub const DEVICE: &str = "engine_device";
+}
+
 pub mod learning {
     pub const LEARNING_CASE: &str = "learning_case";
     pub const LEARNING_CHECKPOINT: &str = "learning_checkpoint";
@@ -201,6 +206,7 @@ pub const ALL: &[&str] = &[
     channel::CHANNEL_SENT, channel::DISCORD_DELIVERY, channel::DISCORD_CURSOR,
     channel::TELEGRAM_CURSOR, channel::BRIDGE_CURSOR,
     budget::BUDGET_BINDING, budget::BUDGET_TREE,
+    engine::DEVICE,
     learning::LEARNING_CASE, learning::LEARNING_CHECKPOINT, learning::LEARNING_FEEDBACK,
     learning::LEARNING_REVIEW_STATE, learning::DISTILL_CHECKPOINT,
     learning::SUCCESS_EXPERIENCE_MARKER, learning::SEARCH_EPISODE,

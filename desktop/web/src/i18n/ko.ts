@@ -158,6 +158,8 @@ const ko = {
   'ops.perTool.none': '승인이 필요한 도구가 없습니다.',
   'ops.gateway': '게이트웨이 접근',
   'ops.gateway.desc': '기본 주소는 127.0.0.1:4317입니다. 원격 바인딩 시 별도의 관리자 토큰이 필요합니다.',
+  'ops.advancedDev': '고급 · 개발자 도구',
+  'ops.advancedDev.desc': '모델 호출·토큰 사용량·내부 실행 회차 같은 개발자용 지표를 확인하고 네이티브 에이전트를 직접 실행합니다.',
   'ops.adminToken': '현재 브라우저의 관리자 토큰',
   'ops.applyToken': '현재 창에 적용',
   'ops.language': '언어 / Language',

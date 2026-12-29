@@ -60,6 +60,7 @@ import com.dominion.mobile.ui.screens.profile.TasksScreen
 import com.dominion.mobile.ui.screens.profile.VaultScreen
 import com.dominion.mobile.ui.screens.settings.AccountScreen
 import com.dominion.mobile.ui.screens.settings.CloudAccountScreen
+import com.dominion.mobile.ui.screens.settings.EngineConnectScreen
 import com.dominion.mobile.ui.screens.settings.AppearanceScreen
 import com.dominion.mobile.ui.screens.settings.BlockedUsersScreen
 import com.dominion.mobile.ui.screens.settings.EditProfileScreen
@@ -88,13 +89,15 @@ fun DominionAppRoot(vm: AppViewModel) {
 
     DominionTheme(darkTheme = dark, lang = state.settings.lang) {
         // No restored navigation stack or external intent can bypass first sign-in.
-        val cloud = remember(context.applicationContext) {
-            (context.applicationContext as com.dominion.mobile.DominionApplication).container.cloudAccount
+        val container = remember(context.applicationContext) {
+            (context.applicationContext as com.dominion.mobile.DominionApplication).container
         }
+        val cloud = remember(container){container.cloudAccount}
         val authLifecycle = LocalLifecycleOwner.current
         var needsSignIn by remember(cloud){mutableStateOf(false)}
         var signedInAccount by remember(cloud){mutableStateOf(cloud.savedAccountId())}
-        LaunchedEffect(authLifecycle,cloud){
+        var showCloudSignIn by remember(cloud){mutableStateOf(false)}
+        LaunchedEffect(authLifecycle,cloud,container){
             authLifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
                 while(isActive){
                     if(cloud.savedAccountId()!=null){
@@ -108,11 +111,29 @@ fun DominionAppRoot(vm: AppViewModel) {
                 }
             }
         }
-        if (signedInAccount == null || (needsSignIn && state.call==null)) {
-            CloudAccountScreen(vm, onBack = {}, entrySignIn = true,onSignedIn={
+        if (showCloudSignIn || signedInAccount == null || (needsSignIn && state.call==null)) {
+            val signedIn = {
                 signedInAccount=cloud.savedAccountId()
                 needsSignIn=false
-            })
+                showCloudSignIn=false
+            }
+            val cloudAccountId = cloud.savedAccountId()
+            val cloudSessionPresent = cloud.hasCloudSession()
+            when {
+                // The home-PC screen only hands off to the untouched Cloud sign-in screen.
+                showCloudSignIn -> {
+                    BackHandler { showCloudSignIn=false }
+                    CloudAccountScreen(vm, onBack = {}, entrySignIn = true, onSignedIn = signedIn)
+                }
+                cloudAccountId == null && !cloudSessionPresent -> {
+                    // No Cloud session: default to the "connect your home PC" entry.
+                    EngineConnectScreen(vm, onCloudAccount = { showCloudSignIn=true }, onAccountChanged = signedIn)
+                }
+                else -> {
+                    // Existing Cloud account flow is unchanged.
+                    CloudAccountScreen(vm, onBack = {}, entrySignIn = true, onSignedIn = signedIn)
+                }
+            }
             return@DominionTheme
         }
         val nav = rememberNavController()
@@ -383,6 +404,17 @@ fun DominionAppRoot(vm: AppViewModel) {
             }
             composable(Routes.CLOUD_ACCOUNT) {
                 CloudAccountScreen(vm, onBack = { nav.popBackStack() })
+            }
+            composable(Routes.ENGINE_CONNECT) {
+                EngineConnectScreen(
+                    vm,
+                    onBack = { nav.popBackStack() },
+                    onCloudAccount = { showCloudSignIn = true },
+                    onAccountChanged = {
+                        signedInAccount = cloud.savedAccountId()
+                        needsSignIn = false
+                    }
+                )
             }
             composable(Routes.ACCOUNT) {
                 AccountScreen(

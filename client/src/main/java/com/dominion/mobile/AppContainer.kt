@@ -24,7 +24,15 @@ class AppContainer(context: Context, private val runtimeModules: MobileRuntimeMo
     val nativeUiModules: com.dominion.mobile.data.NativeUiModules = com.dominion.mobile.data.NativeUiModules(),
     val serviceAuthorization:com.dominion.mobile.platform.ServiceAccountAuthorization = com.dominion.mobile.platform.GoogleServiceAccountAuthorization) {
     private val app = context.applicationContext
-    val cloudAccount by lazy { com.dominion.mobile.data.remote.CloudAccountRepository(app) }
+    private val engineStore by lazy { com.dominion.mobile.data.remote.engine.EngineConnectionStore(app) }
+    val engineConnection by lazy {
+        com.dominion.mobile.data.remote.engine.EngineConnectionRepository(
+            engineStore,
+            com.dominion.mobile.data.remote.engine.EnginePairingClient(),
+            appVersion = BuildConfig.VERSION_NAME
+        )
+    }
+    val cloudAccount by lazy { com.dominion.mobile.data.remote.CloudAccountRepository(app, engineStore, engineConnection) }
     internal val hostedVoice by lazy { voiceModules.bindHosted(cloudAccount) }
     internal val dictationInput get() = voiceModules.bindDictation(cloudAccount)
     val cloudMessenger by lazy { com.dominion.mobile.data.remote.CloudMessengerRepository(cloudAccount) }

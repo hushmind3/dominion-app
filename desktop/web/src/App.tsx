@@ -12,7 +12,6 @@ const MemoryPage=lazy(()=>import('./pages/Memory').then(module=>({default:module
 const ChatPage=lazy(()=>import('./pages/Chat').then(module=>({default:module.ChatPage})))
 const ModelHub=lazy(()=>import('./pages/Models').then(module=>({default:module.ModelHub})))
 const AgentsPage=lazy(()=>import('./pages/Agents').then(module=>({default:module.AgentsPage})))
-const RoomsPage=lazy(()=>import('./pages/Rooms').then(module=>({default:module.RoomsPage})))
 const ExtensionsPage=lazy(()=>import('./pages/Extensions').then(module=>({default:module.ExtensionsPage})))
 const ConnectionsPage=lazy(()=>import('./pages/Connections').then(module=>({default:module.ConnectionsPage})))
 const OperationsPage=lazy(()=>import('./pages/Operations').then(module=>({default:module.OperationsPage})))
@@ -99,12 +98,10 @@ function locationState(){
 export default function App(){
  const [{page,session,agent,provider,model},setRoute]=useState(locationState)
  const [chatRoute,setChatRoute]=useState(()=>{const route=locationState();return route.page==='chat'?route:{page:'chat' as PageId,session:undefined,agent:undefined,provider:undefined,model:undefined}})
- const [mode,setMode]=useState<'chat'|'rooms'>(()=>locationState().page==='rooms'?'rooms':'chat')
- const [visited,setVisited]=useState(()=>({chat:locationState().page!=='rooms',rooms:locationState().page==='rooms'}))
  const [chatDraft,setChatDraft]=useState(0)
  const [settingsNav,setSettingsNav]=useState(()=>{try{return localStorage.getItem('dominion.settings.nav')!=='0'}catch{return true}})
  const toggleSettingsNav=useCallback(()=>setSettingsNav(open=>{const next=!open;try{localStorage.setItem('dominion.settings.nav',next?'1':'0')}catch{}return next}),[])
- const settingsOpen=page!=='chat'&&page!=='rooms'
+ const settingsOpen=page!=='chat'
  const [online,setOnline]=useState(false)
  const [running,setRunning]=useState(0)
  const [pending,setPending]=useState(0)
@@ -133,8 +130,7 @@ export default function App(){
   return()=>{window.removeEventListener('hashchange',sync);window.removeEventListener('popstate',sync)}
  },[])
  useLayoutEffect(()=>{
-  if(page==='chat'){setChatRoute({page,session,agent,provider,model});setMode('chat');setVisited(previous=>previous.chat?previous:{...previous,chat:true})}
-  if(page==='rooms'){setMode('rooms');setVisited(previous=>previous.rooms?previous:{...previous,rooms:true})}
+  if(page==='chat')setChatRoute({page,session,agent,provider,model})
  },[page,session,agent,provider,model])
  const returnToChat=useCallback(()=>{
   const params=new URLSearchParams()
@@ -144,8 +140,7 @@ export default function App(){
   setRoute(locationState())
   void checkForUpdatedUi()
  },[chatRoute])
- const switchMode=useCallback((next:'chat'|'rooms')=>{if(next==='chat')returnToChat();else navigate('rooms')},[returnToChat,navigate])
- const closeSettings=useCallback(()=>switchMode(mode),[switchMode,mode])
+ const closeSettings=useCallback(()=>returnToChat(),[returnToChat])
  useEffect(()=>{
   const check=()=>{if(document.visibilityState==='visible')void checkForUpdatedUi()}
   window.addEventListener('focus',check)
@@ -218,13 +213,12 @@ export default function App(){
  return <OwnerProfileProvider><div className="h-dvh overflow-hidden bg-surface font-sans text-ink">
   <ContextMenu/>
   <main inert={settingsOpen} className="h-dvh min-w-0">
-   {visited.chat&&<div hidden={mode!=='chat'} className="h-full page-chat"><PageLoadBoundary><Suspense fallback={<div role="status" className="p-8 text-sm text-muted">대화 불러오는 중…</div>}>
-    <ChatPage key={chatDraft} active={mode==='chat'&&!settingsOpen} sessionId={chatRoute.session} initialAgent={chatRoute.agent} initialProvider={chatRoute.provider} initialModel={chatRoute.model} onSession={id=>{
+   <div hidden={settingsOpen} className="h-full page-chat"><PageLoadBoundary><Suspense fallback={<div role="status" className="p-8 text-sm text-muted">대화 불러오는 중…</div>}>
+    <ChatPage key={chatDraft} active={!settingsOpen} sessionId={chatRoute.session} initialAgent={chatRoute.agent} initialProvider={chatRoute.provider} initialModel={chatRoute.model} onSession={id=>{
      setChatRoute(previous=>({...previous,session:id}))
      if(locationState().page==='chat')navigate('chat',id)
-    }} openModels={()=>navigate('models')} openSettings={()=>navigate('settings')} switchMode={switchMode}/>
-   </Suspense></PageLoadBoundary></div>}
-   {visited.rooms&&<div hidden={mode!=='rooms'} className="h-full page-rooms"><PageLoadBoundary><Suspense fallback={<div role="status" className="p-8 text-sm text-muted">대화 불러오는 중…</div>}><RoomsPage active={mode==='rooms'&&!settingsOpen} openSession={id=>navigate('chat',id)} openSettings={()=>navigate('settings')} switchMode={switchMode}/></Suspense></PageLoadBoundary></div>}
+    }} openModels={()=>navigate('models')} openSettings={()=>navigate('settings')}/>
+   </Suspense></PageLoadBoundary></div>
 
   </main>
   {settingsOpen&&<DialogBackdrop onDismiss={closeSettings}><div role="dialog" aria-modal="true" aria-label="설정" tabIndex={-1} className="workspace-settings fixed inset-0 h-dvh w-full max-w-[1440px] overflow-hidden border-divider bg-canvas shadow-2xl md:relative md:inset-auto md:h-[calc(100dvh-40px)] md:rounded-2xl md:border">

@@ -2,7 +2,7 @@ import {useRef,useState} from 'react'
 import {BrainCircuit,Check,ChevronRight,Copy,Sparkles} from 'lucide-react'
 import type {Attachment,ChatMessage} from '../../api'
 import {ChatRichText} from '../ChatRichText'
-import {ExecutionInsights,ToolActivity} from '../ExecutionInsights'
+import {ToolActivity} from '../ExecutionInsights'
 import {SpeakButton} from '../SpeakButton'
 import {Button} from '../Primitives'
 import {t} from '../../i18n'
@@ -54,7 +54,6 @@ export function ChatMessageView({message,agentName,showReasoning,steps}:ChatMess
     {content&&<SpeakButton text={content}/>}
     {content&&<Button variant="ghost" size="icon" className={copied?'text-emerald-600':'text-muted'} aria-label={copied?t('chat.copied'):t('chat.copy')} onClick={()=>void copyAnswer()} title={copied?t('chat.copied'):t('chat.copy')}>{copied?<Check size={14}/>:<Copy size={14}/>}</Button>}
     {copied&&<span role="status" className="text-ui-tiny font-medium text-emerald-700">{t('chat.copied')}</span>}
-    {executionId&&<ExecutionInsights executionId={executionId} compact/>}
    </div>}
   </div>
  </div>

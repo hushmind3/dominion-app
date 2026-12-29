@@ -1,0 +1,278 @@
+package com.dominion.mobile.data.remote.engine
+
+import com.dominion.mobile.data.remote.CloudCompletionRequest
+import com.dominion.mobile.data.remote.CloudCompletionResponse
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+private const val CONTROL_READ_MS = 15_000L
+private const val INFERENCE_READ_MS = 120_000L
+private const val JSON_LIMIT = 16 * 1024
+// CloudCompletionResponse.content may be up to 16,000 chars (≤ 64 KB UTF-8).
+private const val COMPLETION_LIMIT = 96 * 1024
+private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+internal data class EngineHttpResponse(val code: Int, val body: String)
+
+/** Seam for pairing-flow tests; production uses [OkHttpEngineTransport]. */
+internal interface EngineHttpTransport {
+    suspend fun execute(
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        body: String?,
+        readTimeoutMs: Long,
+        maxBytes: Int
+    ): EngineHttpResponse
+}
+
+/**
+ * The only OkHttp instance used for engine traffic. Redirects and SSL
+ * redirects are disabled, connection retries are off and every response body
+ * is read with a hard byte cap. URLs are always built from an origin that
+ * passed [EngineUrlPolicy].
+ */
+internal class OkHttpEngineTransport : EngineHttpTransport {
+    private val baseClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+    private val inferenceClient = baseClient.newBuilder()
+        .readTimeout(120, TimeUnit.SECONDS)
+        .callTimeout(130, TimeUnit.SECONDS)
+        .build()
+
+    override suspend fun execute(
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        body: String?,
+        readTimeoutMs: Long,
+        maxBytes: Int
+    ): EngineHttpResponse = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url(url)
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        when (method) {
+            "GET" -> builder.get()
+            "POST" -> builder.post(
+                (body ?: "{}").toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE)
+            )
+            else -> throw IllegalArgumentException("method")
+        }
+        val client = if (readTimeoutMs >= INFERENCE_READ_MS) inferenceClient else baseClient
+        client.newCall(builder.build()).execute().use { response ->
+            val output = java.io.ByteArrayOutputStream()
+            response.body?.byteStream()?.use { input ->
+                val chunk = ByteArray(8192)
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read < 0) break
+                    if (output.size() + read > maxBytes) throw IOException("response_too_large")
+                    output.write(chunk, 0, read)
+                }
+            }
+            EngineHttpResponse(response.code, output.toString("UTF-8"))
+        }
+    }
+}
+
+class EnginePairingClient internal constructor(
+    private val transport: EngineHttpTransport = OkHttpEngineTransport()
+) {
+    private val gson = Gson()
+
+    private suspend fun send(
+        method: String,
+        origin: String,
+        path: String,
+        token: String? = null,
+        headers: Map<String, String> = emptyMap(),
+        body: String? = null,
+        readTimeoutMs: Long = CONTROL_READ_MS,
+        maxBytes: Int = JSON_LIMIT
+    ): EngineHttpResponse {
+        val all = linkedMapOf<String, String>()
+        all["Accept"] = "application/json"
+        if (body != null) all["Content-Type"] = "application/json; charset=utf-8"
+        if (token != null) all["Authorization"] = "Bearer $token"
+        all.putAll(headers)
+        return transport.execute(method, origin + path, all, body, readTimeoutMs, maxBytes)
+    }
+
+    private fun errorCode(response: EngineHttpResponse): String {
+        val parsed = runCatching {
+            val root = JsonParser.parseString(response.body)
+            if (!root.isJsonObject) return@runCatching null
+            val element = root.asJsonObject.get("error") ?: return@runCatching null
+            if (!element.isJsonPrimitive || !element.asJsonPrimitive.isString) return@runCatching null
+            element.asString.takeIf { it.matches(Regex("[a-z_]{1,64}")) }
+        }.getOrNull()
+        return parsed ?: "http_error"
+    }
+
+    private fun parseObject(body: String): JsonObject {
+        val root = runCatching { JsonParser.parseString(body) }.getOrNull()
+        if (root == null || !root.isJsonObject) throw EngineRequestException(200, "invalid_response")
+        return root.asJsonObject
+    }
+
+    private fun JsonObject.string(key: String): String? {
+        val element = get(key) ?: return null
+        if (!element.isJsonPrimitive) return null
+        val primitive = element.asJsonPrimitive
+        return if (primitive.isString) primitive.asString else null
+    }
+
+    private fun JsonObject.long(key: String): Long? {
+        val element = get(key) ?: return null
+        if (!element.isJsonPrimitive) return null
+        val primitive = element.asJsonPrimitive
+        if (!primitive.isNumber) return null
+        val raw = primitive.asString
+        if (!Regex("^-?(0|[1-9][0-9]{0,18})$").matches(raw)) return null
+        return raw.toLongOrNull()
+    }
+
+    /**
+     * `GET /api/health`. Without a token only the public minimum is read; with
+     * a token the PC must answer `authenticated:true`. `api_version != 1` is
+     * surfaced as `update_required` so the UI stops with an update message.
+     */
+    suspend fun health(
+        origin: String,
+        token: String? = null,
+        lanEnabled: Boolean = false,
+        allowCustomHttps: Boolean = false
+    ): EngineHealth {
+        val base = EngineUrlPolicy.normalize(origin, lanEnabled, allowCustomHttps)
+        require(base == origin) { "invalid_origin" }
+        if (token != null) require(EngineSession.validToken(token)) { "invalid_token" }
+        val response = send("GET", base, "/api/health", token = token)
+        if (response.code == 401) {
+            val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
+            throw EngineRequestException(401, code)
+        }
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        val obj = parseObject(response.body)
+        val status = obj.string("status") ?: throw EngineRequestException(200, "invalid_response")
+        val apiVersion = obj.long("api_version") ?: throw EngineRequestException(200, "invalid_response")
+        val name = obj.string("name") ?: throw EngineRequestException(200, "invalid_response")
+        if (status != "ok" || name.isEmpty() || name.length > 64 || name.any { it.isISOControl() }) {
+            throw EngineRequestException(200, "invalid_response")
+        }
+        if (apiVersion != 1L) throw EngineRequestException(200, "update_required")
+        val authenticated = obj.get("authenticated")?.let { element ->
+            if (element.isJsonPrimitive && element.asJsonPrimitive.isBoolean) element.asBoolean else null
+        } ?: false
+        if (token != null && !authenticated) throw EngineRequestException(200, "invalid_response")
+        return EngineHealth(status, apiVersion.toInt(), name, authenticated)
+    }
+
+    suspend fun startPair(
+        origin: String,
+        payload: PairPayload,
+        deviceId: String,
+        deviceName: String,
+        appVersion: String
+    ): PairStartResponse {
+        // QR/pair origins are always the Tailscale Serve tier.
+        val base = EngineUrlPolicy.normalize(origin)
+        require(base == origin) { "invalid_origin" }
+        require(validPairCode(payload.code)) { "invalid_pair" }
+        require(runCatching { UUID.fromString(deviceId).toString() == deviceId }.getOrDefault(false)) { "invalid_device" }
+        val name = sanitizeDeviceName(deviceName) ?: throw IllegalArgumentException("invalid_device_name")
+        require(appVersion.matches(Regex("[A-Za-z0-9._-]{1,32}"))) { "invalid_app_version" }
+        val body = JsonObject().apply {
+            addProperty("v", 1)
+            addProperty("code", payload.code)
+            addProperty("device_id", deviceId)
+            addProperty("device_name", name)
+            addProperty("app", "dominion-app")
+            addProperty("app_version", appVersion)
+        }.toString()
+        val response = send("POST", base, "/api/pair/start", body = body)
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        val obj = parseObject(response.body)
+        val requestId = obj.string("request_id")
+            ?.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) }
+            ?: throw EngineRequestException(200, "invalid_response")
+        val pollToken = obj.string("poll_token")?.takeIf(::validPollToken)
+            ?: throw EngineRequestException(200, "invalid_response")
+        val expiresIn = obj.long("expires_in") ?: throw EngineRequestException(200, "invalid_response")
+        if (expiresIn !in 1..300) throw EngineRequestException(200, "invalid_response")
+        return PairStartResponse(requestId, pollToken, expiresIn.toInt())
+    }
+
+    suspend fun pollStatus(origin: String, requestId: String, pollToken: String): PairStatusResponse {
+        val base = EngineUrlPolicy.normalize(origin)
+        require(base == origin) { "invalid_origin" }
+        require(runCatching { UUID.fromString(requestId).toString() == requestId }.getOrDefault(false)) { "invalid_request" }
+        require(validPollToken(pollToken)) { "invalid_poll_token" }
+        val response = send(
+            "GET",
+            base,
+            "/api/pair/status?request_id=$requestId",
+            headers = mapOf("X-Pair-Token" to pollToken)
+        )
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        val obj = parseObject(response.body)
+        return when (val status = obj.string("status")) {
+            "pending" -> PairStatusResponse("pending")
+            "approved" -> {
+                val token = obj.string("device_token")?.takeIf(EngineSession::validToken)
+                    ?: throw EngineRequestException(200, "invalid_response")
+                PairStatusResponse("approved", token)
+            }
+            else -> throw EngineRequestException(200, "invalid_response")
+        }
+    }
+
+    suspend fun revoke(session: EngineSession): Unit {
+        require(EngineSession.validToken(session.token)) { "invalid_token" }
+        val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
+        require(base == session.origin) { "invalid_origin" }
+        val response = send("POST", base, "/api/pair/revoke", token = session.token, body = "{}")
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        val status = parseObject(response.body).string("status")
+        if (status != "revoked") throw EngineRequestException(200, "invalid_response")
+    }
+
+    suspend fun complete(session: EngineSession, request: CloudCompletionRequest): CloudCompletionResponse {
+        require(EngineSession.validToken(session.token)) { "invalid_token" }
+        val validated = request.validated()
+        val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
+        require(base == session.origin) { "invalid_origin" }
+        val response = send(
+            "POST",
+            base,
+            "/v1/chat/completions",
+            token = session.token,
+            body = gson.toJson(validated),
+            readTimeoutMs = INFERENCE_READ_MS,
+            maxBytes = COMPLETION_LIMIT
+        )
+        if (response.code == 401) {
+            val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
+            throw EngineRequestException(401, code)
+        }
+        if (response.code == 429) throw EngineRequestException(429, "rate_limited")
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        return runCatching { gson.fromJson(response.body, CloudCompletionResponse::class.java) }
+            .getOrNull()
+            ?: throw EngineRequestException(200, "invalid_response")
+    }
+}

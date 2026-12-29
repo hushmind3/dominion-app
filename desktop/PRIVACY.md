@@ -7,7 +7,7 @@ DOMINION is an open-source, local-first AI agent workspace: a Rust execution
 engine and SDK, and a desktop application for macOS and Windows. It is published
 by Dominion (도미니온, "we", "us") together with the website
 [dominionai.kr](https://dominionai.kr) and the source repository
-[github.com/hushmind3/dominion](https://github.com/hushmind3/dominion).
+[github.com/hushmind3/dominion-app](https://github.com/hushmind3/dominion-app).
 
 The application is designed to run on your own computer. We do not operate a
 service that receives your conversations, your files, your tool output or your

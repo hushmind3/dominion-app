@@ -63,6 +63,9 @@ import com.dominion.mobile.ui.components.SwitchRow
 import com.dominion.mobile.ui.components.toast
 import com.dominion.mobile.ui.nav.Routes
 import com.dominion.mobile.ui.theme.LocalDominionPalette
+import com.dominion.mobile.data.remote.engine.EngineUiState
+import com.dominion.mobile.data.remote.engine.EngineUrlPolicy
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dominion.mobile.ui.tr
 
 @Composable
@@ -86,6 +89,11 @@ fun SettingsScreen(
         assistantHeld = if (android.os.Build.VERSION.SDK_INT >= 29)
             roleManager?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true else false
     }
+    val container = remember(context.applicationContext) {
+        (context.applicationContext as com.dominion.mobile.DominionApplication).container
+    }
+    val engineState by container.engineConnection.state.collectAsStateWithLifecycle()
+    val localAccount = remember(engineState) { container.cloudAccount.savedAccountId()?.startsWith("local:") == true }
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(owner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -167,9 +175,20 @@ fun SettingsScreen(
             SettingsGroup {
                 SettingsRow(
                     title = tr(lang, "계정", "Account"),
-                    subtitle = tr(lang, "로그인 정보 · 서비스 이용 내역", "Sign-in details · Service usage"),
+                    subtitle = if (localAccount) tr(lang, "집 PC 연결 정보", "Home PC connection details")
+                        else tr(lang, "로그인 정보 · 서비스 이용 내역", "Sign-in details · Service usage"),
                     leading = { GlyphIcon(Glyph.GLOBE, p.textPrimary, size = 18.dp) },
-                    onClick = { onNavigate(Routes.CLOUD_ACCOUNT) }
+                    onClick = { onNavigate(if (localAccount) Routes.ENGINE_CONNECT else Routes.CLOUD_ACCOUNT) }
+                )
+                Hairline()
+                SettingsRow(
+                    title = tr(lang, "집 PC 연결", "Home PC connection"),
+                    subtitle = when (val connection = engineState) {
+                        is EngineUiState.Connected -> connection.name + " · " + EngineUrlPolicy.hostOf(connection.origin)
+                        else -> tr(lang, "연결 안 됨", "Not connected")
+                    },
+                    leading = { GlyphIcon(Glyph.GLOBE, p.textPrimary, size = 18.dp) },
+                    onClick = { onNavigate(Routes.ENGINE_CONNECT) }
                 )
             }
 

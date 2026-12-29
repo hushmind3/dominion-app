@@ -59,6 +59,7 @@
 | 실제 Tailscale Serve(`https://gim-yeonsuui-macbookpro-2.tail931e92.ts.net`) 경유 E2E: health 최소/베어러, 공개 `/api/pair/approve` 404, QR start→pending→approve→토큰 1회→410, Bearer 채팅 200(mock provider), revoke→401 revoked | 통과 (테스트 후 Serve 443 설정 원복, 기존 11434/9119 유지) |
 | PC 휴대폰 연결 화면 브라우저 E2E(코드 생성·QR 표시·승인·연결 해제·수동 토큰 발급) | 통과 |
 | 로컬 추론 엔진 자동 감지 Rust 테스트 2개 + 실제 엔진 HTTP 검증(모의 Splash 8000 `/v1/models`) + 브라우저 원클릭 연결 검증 | 통과 |
+| **실제 Splash 1.9.3 로컬 추론 E2E** (Homebrew 설치, Qwen3.6-35B-A3B-GGUF:UD-Q2_K_XL + DFlash2, 16GB M5): `/api/local-runtimes` 실제 감지 → 브라우저 원클릭 연결 → 실제 한국어 응답 생성·세션 저장(usage 1,271), 실제 Tailscale Serve HTTPS 경유 폰 API `/v1/chat/completions` 200·모델 id 일치·실제 응답 | 통과 |
 | Serve 자동 준비 실기기 검증(빈 443 + 엔진 4319, `DOMINION_SERVE_URL` 없이 `/api/pair/code` 호출) | 통과: 443→4319 자동 등록·실제 HTTPS health 200, 기존 11434/9119 유지, 테스트 후 443 원복 |
 | 소비자 UI 브라우저 검증(고급 도구 기본 숨김·토글 공개·휴대폰 연결 화면 이동) | 통과 |
 | macOS 설치 파일 로컬 빌드 | 통과: `desktop/src-tauri/target/release/bundle/dmg/DOMINION_1.0.0_arm64.dmg` (서명 없음, arm64) |

@@ -56,13 +56,15 @@
 | 실제 Tailscale Serve(`https://gim-yeonsuui-macbookpro-2.tail931e92.ts.net`) 경유 E2E: health 최소/베어러, 공개 `/api/pair/approve` 404, QR start→pending→approve→토큰 1회→410, Bearer 채팅 200(mock provider), revoke→401 revoked | 통과 (테스트 후 Serve 443 설정 원복, 기존 11434/9119 유지) |
 | PC 휴대폰 연결 화면 브라우저 E2E(코드 생성·QR 표시·승인·연결 해제·수동 토큰 발급) | 통과 |
 | macOS 설치 파일 로컬 빌드 | 통과: `desktop/src-tauri/target/release/bundle/dmg/DOMINION_1.0.0_arm64.dmg` (서명 없음, arm64) |
+| GitHub Actions Android CI (`android.yml` build + emulator 잡, commit `0f3f6b9` run 52562114261) | 두 잡 모두 성공 (7m29s) |
+| Windows 설치 파일 (Desktop release 워크플로 run 52561798714) | 성공: `DOMINION_1.0.0_x64-setup.exe`, `DOMINION_1.0.0_x64_ko-KR.msi`/`en-US.msi` (서명 없음) |
+| GitHub Actions macOS 릴리즈 잡 | GitHub 러너가 시작 전 취소(3회 시도) — 로컬 macOS DMG 빌드·검증으로 대체 |
 | 실제 실기기(Android 12·최신) 2대 + Tailscale 설치 검증 | 미실행 (실기기 없음) |
 | Play 업로드 키·서명/Data safety 제출 | 미실행 (키·계정 필요) |
-| Windows `.exe`/MSI 설치 파일 | `release.yml` 워크플로 추가 후 GitHub Actions에서 빌드 중/결과 확인 필요 |
 
 ## 남은 출시 전 작업
 
 1. 실제 tailnet에서 `tailscale serve --bg 4317` 구성 후 실기기 2대로 Step 1·2 수용 기준 확인(서버 쪽 Serve 경유 E2E는 완료).
 2. Play 업로드 키·서명 구성 및 Data safety 폼 입력.
-3. PC 설치 파일 서명/공증(예산 결정)과 Windows 설치 파일 CI 결과 확인.
+3. PC 설치 파일 서명/공증(예산 결정). macOS CI 러너는 시작 전 취소되어 로컬 빌드 DMG만 확인됨(Windows CI는 성공).
 4. GitHub의 `docs/SET-LAUNCH-PLAN.md` 체크박스는 실제 배포·실기기 검증 후 갱신.

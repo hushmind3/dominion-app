@@ -36,9 +36,10 @@ impl Extension {
         match name {
             "memory_search"|"memory_store"=>Some(Self::Memory),
             "skill_view"|"skill_propose"|"skill_manage"=>Some(Self::Skills),
-            "web_search"|"http_fetch"|"browser_control"|"account_status"|"computer"|
+            "web_search"|"http_fetch"|"browser_control"|"fill_secret"|"account_status"|"computer"|
             "github_api"|"github_repositories"|"github_file_read"|
-            "github_file_update"|"github_file_replace"=>Some(Self::Connectors),
+            "github_file_update"|"github_file_replace"|"mail_search"|"mail_read"|
+            "mail_draft"|"mail_send"=>Some(Self::Connectors),
             _=>None,
         }
     }

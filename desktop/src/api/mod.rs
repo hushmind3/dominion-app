@@ -43,6 +43,8 @@ pub mod mobile;
 pub mod engine_pair;
 pub mod engine_chat;
 pub mod local_runtimes;
+pub mod site_logins;
+pub mod mail;
 pub mod dev;
 pub mod gateways;
 pub mod models;
@@ -407,6 +409,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/oauth/:id/callback", get(oauth::callback))
         .route("/api/oauth/:id", axum::routing::delete(oauth::disconnect))
         .route("/api/system/pick-folder", post(compat::pick_folder))
+        .route("/api/site-logins", get(site_logins::list).post(site_logins::save))
+        .route("/api/site-logins/:id", axum::routing::delete(site_logins::remove))
+        .route("/api/mail/account", get(mail::account).post(mail::save_account).delete(mail::disconnect))
+        .route("/api/mail/test", post(mail::test))
         .route("/api/channels/catalog", get(channels::catalog_handler))
         .route("/api/channels", get(channels::list).post(channels::save))
         .route(

@@ -19,6 +19,14 @@ pub(super) async fn execute(ctx:&ToolContext<'_>,name:&str,args:&Value)->Result<
             )
             .await
         }
+        "fill_secret" => {
+            let owner_id=format!("{}:{}",ctx.agent_id.unwrap_or("user"),ctx.session_id);
+            crate::api::site_logins::fill_secret_tool(ctx.state, &owner_id, args).await
+        }
+        "mail_search" => crate::api::mail::mail_search_tool(ctx.state, args).await,
+        "mail_read" => crate::api::mail::mail_read_tool(ctx.state, args).await,
+        "mail_draft" => crate::api::mail::mail_draft_tool(ctx.state, args).await,
+        "mail_send" => crate::api::mail::mail_send_tool(ctx.state, args).await,
         "web_search" => {
             let query = required_arg(args, "query")?;
             web_search(&query).await

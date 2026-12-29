@@ -1540,6 +1540,92 @@ pub async fn execute_for_owner(
     }
 }
 
+/// Returns the WebSocket URL of the current live page owned by `owner_id`
+/// without starting a browser. Used by credential tools that must only act on
+/// a page the agent already opened.
+async fn live_page_ws(owner_id: &str) -> Result<String, String> {
+    let port = {
+        let mut guard = session().lock().map_err(|_| "브라우저 세션 잠금 오류")?;
+        let Some(current) = guard.as_mut() else {
+            return Err("브라우저 페이지가 열려 있지 않습니다. 먼저 로그인 페이지를 여세요.".into());
+        };
+        let alive = match &mut current.child {
+            None => true,
+            Some(child) => child.try_wait().ok().flatten().is_none(),
+        };
+        if !alive {
+            *guard = None;
+            return Err("브라우저 페이지가 열려 있지 않습니다. 먼저 로그인 페이지를 여세요.".into());
+        }
+        current.port
+    };
+    if !port_is_ready(port).await {
+        return Err("브라우저 페이지에 연결할 수 없습니다.".into());
+    }
+    let target = page_target(port, owner_id).await?;
+    target["webSocketDebuggerUrl"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "브라우저 페이지 WebSocket 주소가 없습니다.".to_string())
+}
+
+/// Current top-level page hostname (no port), lowercase. The caller compares
+/// it with a saved site before any credential is decrypted.
+pub async fn current_page_host(owner_id: &str) -> Result<String, String> {
+    let ws_url = live_page_ws(owner_id).await?;
+    let host = evaluate(&ws_url, "location.hostname")
+        .await
+        .map_err(|_| "현재 페이지 호스트를 확인하지 못했습니다.".to_string())?;
+    Ok(host.as_str().unwrap_or("").trim().to_ascii_lowercase())
+}
+
+/// Re-checks the current page host while holding the browser action lock,
+/// then injects a value into the matching input. This keeps the host check and
+/// injection atomic even if another browser action runs concurrently.
+pub async fn fill_on_matching_host(
+    owner_id: &str,
+    expected_host: &str,
+    selector: &str,
+    value: &str,
+) -> Result<(), String> {
+    let _guard = BROWSER_ACTION_LOCK.lock().await;
+    let ws_url = live_page_ws(owner_id).await?;
+    let host = evaluate(&ws_url, "location.hostname")
+        .await
+        .map_err(|_| "현재 페이지 호스트를 확인하지 못했습니다.".to_string())?;
+    let host = host.as_str().unwrap_or("").trim().to_ascii_lowercase();
+    if host != expected_host {
+        return Err("현재 페이지 호스트가 저장된 사이트와 일치하지 않아 입력하지 않았습니다.".into());
+    }
+    fill_selector_inner(&ws_url, selector, value).await
+}
+
+/// Injects a value into the first element matching a CSS selector and fires
+/// input/change events. It never submits a form and never returns the value in
+/// its result or error text. Errors from the page are collapsed to generic
+/// messages so a secret embedded in the script cannot leak through them.
+async fn fill_selector_inner(ws_url: &str, selector: &str, value: &str) -> Result<(), String> {
+    let selector_json = serde_json::to_string(selector)
+        .map_err(|_| "선택자를 확인하지 못했습니다.".to_string())?;
+    let value_json = serde_json::to_string(value)
+        .map_err(|_| "비밀 정보를 입력하지 못했습니다.".to_string())?;
+    let script = format!(
+        "(function(){{try{{const el=document.querySelector({selector_json});if(!el)return {{ok:false,code:'not_found'}};const tag=el.tagName;if(tag!=='INPUT'&&tag!=='TEXTAREA')return {{ok:false,code:'not_input'}};el.focus({{preventScroll:true}});const proto=tag==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;const desc=Object.getOwnPropertyDescriptor(proto,'value');if(desc&&desc.set)desc.set.call(el,{value_json});else el.value={value_json};el.dispatchEvent(new Event('input',{{bubbles:true}}));el.dispatchEvent(new Event('change',{{bubbles:true}}));return {{ok:true}};}}catch(e){{return {{ok:false,code:'exception'}};}}}})()"
+    );
+    let result = evaluate(ws_url, &script)
+        .await
+        .map_err(|_| "비밀 정보를 페이지에 입력하지 못했습니다.".to_string())?;
+    if result["ok"].as_bool() == Some(true) {
+        return Ok(());
+    }
+    Err(match result["code"].as_str() {
+        Some("not_found") => "지정한 입력창을 찾을 수 없습니다.",
+        Some("not_input") => "지정한 요소는 입력창이 아닙니다.",
+        _ => "비밀 정보를 페이지에 입력하지 못했습니다.",
+    }
+    .to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

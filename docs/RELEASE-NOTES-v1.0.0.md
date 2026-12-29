@@ -42,6 +42,15 @@
 - **모바일 `/v1` 로컬 store 연동**: `tasks`(goal), `schedules`(automation), `memories`(memory, `character_id` 필터·활성 항목), `connections`(provider·channel, connect/disconnect로 enabled 토글), `vault`(vault), `transactions`(transaction), `notifications`(notification + pending approval)를 실제 SQLite 레코드 조회/변경으로 연결. `/v1/*`는 기존 호스트 가드 유지로 로컬 호스트 외 전달 시 403(공개 노출 없음) 확인.
 - **PC 금고 키 OS 보안 저장소**: macOS Keychain(`security` CLI, 서비스 `kr.dominion.desktop.vault`, 계정 `master-key`) / Windows Credential Manager(`CredWriteW`·`CredReadW`, `windows-sys` 타깃 의존성)에 마스터 키 저장. 기존 `secret.key`는 최초 이관 시 OS 저장소로 가져오고 평문 파일 삭제, OS 저장소 실패 시에만 파일 폴백. 금고 회전 시 OS 저장소 동기화. 새 설치에서 `secret.key` 미생성·재시작 후 시크릿 복호화·파일 마이그레이션을 실제 엔진 바이너리로 검증(임시 전용 키체인 서비스 사용 후 삭제). Keychain/Windows API 모듈 컴파일 확인, 단위 테스트 통과.
 
+## 사이트 로그인 금고 · 이메일(IMAP/SMTP) 추가 (2026-12-30)
+
+- **사이트 로그인 금고 + `fill_secret`**: `site_login` 레코드에 `site`(호스트 정규화), `username`, `password`(Vault ChaCha20-Poly1305 봉인), `totp_secret`(선택·봉인), `updated_at` 저장. `GET/POST /api/site-logins`, `DELETE /api/site-logins/:id`는 비밀번호·TOTP를 절대 반환하지 않고 `hasPassword`/`hasTotp`만 노출. 설정 화면(`SiteLoginsPanel`)에서 추가·수정·삭제(비밀번호 마스킹 입력, 평문 조회 없음).
+  - `fill_secret(site, field, selector)` 도구: 현재 페이지 호스트가 저장된 `site`와 정확히 일치할 때만 `password` 또는 현재 6자리 `totp`(RFC 6238 HMAC-SHA1)를 지정 입력창에 주입하고 제출은 하지 않음. 호스트 불일치 시 복호화·주입 거부, 도구 결과/로그/모델 컨텍스트에 비밀값 미포함, 승인 필요(Payment 위험 등급).
+- **이메일 IMAP/SMTP**: Gmail·네이버 메일·Outlook 프리셋(IMAP 993 TLS, SMTP 465 TLS/587 STARTTLS). 앱 비밀번호는 Vault에 봉인 저장(`mail_account`), `POST /api/mail/account` 저장 전 실제 IMAP 로그인+SMTP 인증 테스트, `POST /api/mail/test` 연결 테스트(저장된 비밀번호 재사용 가능), `DELETE /api/mail/account` 해제. 실패 사유는 쉬운 한국어로 반환. 설정 화면(`MailPanel`)에 연결·테스트·해제 UI와 앱 비밀번호 안내.
+  - 도구 `mail_search`/`mail_read`(읽기 전용), `mail_draft`(로컬 초안 저장, 발송 안 함), `mail_send`(SMTP 실제 발송, 승인 필요·명시 요청/확인 시에만). 메일 제목/본문 인코딩과 RFC2047 헤더·MIME 텍스트 디코딩 처리.
+- **확인한 것**: 사이트 로그인 API 생성·수정·삭제 및 저장소에 평문 비밀번호/TOTP 미존재 확인, TOTP RFC 벡터 단위 테스트, web 계약 테스트·typecheck·build·native-ux 통과, Gmail IMAP TLS 실제 접속에서 잘못된 앱 비밀번호가 한국어 인증 오류로 매핑되고 비밀번호가 응답에 없음 확인.
+- **미확인(명시)**: 실제 유효한 앱 비밀번호로 메일 검색·읽기·초안·발송 전체 왕복은 자격증명이 없어 미실행. 실제 Chrome 페이지에서 `fill_secret` 주입·TOTP 자동 입력은 브라우저 자동화로 미실행(단위/경로 검증만). 사용자 요청에 따라 3번 검증 항목 전체는 생략.
+
 ## Google Play 제출 체크리스트
 
 - **버전**: `versionName "1.0.0"`, `versionCode 1`. 업로드 키·Play 앱 서명은 저장소 밖(Play Console/CI 비밀)에서 별도 설정합니다.

@@ -125,6 +125,30 @@ pub fn definitions() -> Vec<Value> {
         tool("goal_finish","Close one of this session's goals: \"done\" when the objective is fully met, \"blocked\" when owner input is required to proceed",object(json!({"goalId":text("Goal id from goal_start or goal_status"),"status":json!({"type":"string","enum":["done","blocked"]}),"note":text("Optional closing summary, max 2000 characters")}),vec!["goalId","status"])),
         tool("task_status", "Check a delegated task's status or its parent-scoped Lead/Worker DAG", object(json!({"jobId": text("Job id"),"includeTeam":json!({"type":"boolean","description":"Include the sibling task DAG with status and dependency edges but no raw prompts"}),"waitSeconds":json!({"type":"integer","minimum":0,"maximum":60,"description":"완료 이벤트를 기다릴 최대 초. 실행 중이면 30~60으로 기다려 반복 모델 조회를 피합니다. 기본 0."})}), vec![crate::fields::identity::JOB_ID])),
         tool("account_status", "List OAuth accounts connected to DOMINION", object(json!({}), vec![])),
+        tool("fill_secret", "Fill a saved site login into the current browser page: field \"password\" injects the saved password and field \"totp\" injects the current 6-digit code. Only works when the current page hostname exactly matches the saved site, never submits the form, and never reveals the secret to the model or logs (approval required).", object(json!({
+            "site": text("Saved site hostname, e.g. example.com"),
+            "field": json!({"type": "string", "enum": ["password", "totp"], "description": "password: saved password; totp: current 6-digit TOTP code"}),
+            "selector": text("CSS selector of the input field on the current page")
+        }), vec!["site", "field", "selector"])),
+        tool("mail_search", "Search the connected email account's INBOX (read-only). Returns recent messages with uid, from, subject and date. Use mail_read for the body.", object(json!({
+            "query": text("Optional text to match in sender or subject (max 200 characters)"),
+            "unread": json!({"type": "boolean", "description": "Only unread messages"}),
+            "limit": json!({"type": "integer", "minimum": 1, "maximum": 20, "description": "Maximum number of messages, default 10"})
+        }), vec![])),
+        tool("mail_read", "Read one email from the connected account by uid (read-only, body truncated to 20,000 characters).", object(json!({
+            "uid": text("Message uid returned by mail_search")
+        }), vec!["uid"])),
+        tool("mail_draft", "Save an email draft locally without sending anything. Show the draft and ask the owner to confirm before calling mail_send.", object(json!({
+            "to": text("Recipient email address(es), comma separated"),
+            "subject": text("Subject, max 300 characters"),
+            "body": text("Plain text body, max 20,000 characters")
+        }), vec!["to", "subject", "body"])),
+        tool("mail_send", "Send an email through the connected SMTP account (approval required). Only call when the owner explicitly asked to send or confirmed the draft. Prefer draft_id after mail_draft, or pass to/subject/body directly.", object(json!({
+            "draft_id": text("Optional id returned by mail_draft"),
+            "to": text("Recipient email address(es), comma separated"),
+            "subject": text("Subject, max 300 characters"),
+            "body": text("Plain text body, max 20,000 characters")
+        }), vec![])),
         tool("browser_control", "Control a local Chrome/Chromium window: open pages, observe text, dialogs and interactive elements, click, type, press keys and capture screenshots (approval required). Clicks hit-test the element first and are sent as real pointer events at its coordinates, so a covered or disabled control is reported instead of silently ignored; typing goes through native input events, so SPA forms (Angular/React/Lit) register the change and enable their save buttons. With profile \"user\" it uses the operator's real Chrome profile so existing logins carry over; the default \"managed\" profile is isolated.", object(json!({
             "action": json!({"type": "string", "enum": ["status", "open", "observe", "click", "type", "press", "screenshot", "close"]}),
             "profile": json!({"type": "string", "enum": ["managed", "user"], "description": "managed: isolated DOMINION profile (default). user: the operator's real Chrome profile with existing logins — only on explicit request"}),
@@ -237,6 +261,8 @@ pub fn requires_approval(name: &str) -> bool {
             | "github_file_update"
             | "github_file_replace"
             | "browser_control"
+            | "fill_secret"
+            | "mail_send"
             | "computer"
     )
 }
@@ -299,6 +325,7 @@ pub fn risk_class(name: &str, args: &Value) -> RiskClass {
     match name {
         // Browser/computer/http can reach a checkout or a login wall; the
         // arguments decide.
+        "fill_secret" | "mail_send" => RiskClass::Payment,
         "browser_control" | "computer" | "http_fetch" | "web_search" => {
             if args_mention_payment(args) {
                 RiskClass::Payment
@@ -343,7 +370,7 @@ pub async fn execute(
         return Err("읽기 전용 위임 작업에는 이 도구를 실행할 권한이 없습니다.".into());
     }
     let parent_isolated=ctx.store.get(crate::kinds::session::SESSION,ctx.session_id).is_some_and(|s|s["delegationWorkspace"].is_object());
-    if parent_isolated&&(name.starts_with("mcp__")||matches!(name,"browser_control"|"computer"|"github_api"|"github_repositories"|"github_file_read"|"github_file_update"|"github_file_replace")){
+    if parent_isolated&&(name.starts_with("mcp__")||matches!(name,"browser_control"|"fill_secret"|"computer"|"github_api"|"github_repositories"|"github_file_read"|"github_file_update"|"github_file_replace"|"mail_search"|"mail_read"|"mail_draft"|"mail_send")){
         return Err("격리 위임 작업에서는 외부 변경 도구를 실행할 수 없습니다.".into());
     }
     if parent_isolated&&name=="delegate_task"&&args["isolatedWorktree"]!=true{

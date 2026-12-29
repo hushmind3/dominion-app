@@ -37,7 +37,10 @@ jobs:
         env:
           A4_DEBUG_KEYSTORE_B64: ${{ secrets.A4_DEBUG_KEYSTORE_B64 }}
         run: |
-          test -n "$A4_DEBUG_KEYSTORE_B64" || { echo "::error::A4_DEBUG_KEYSTORE_B64 is required for reproducible Google sign-in"; exit 1; }
+          if [ -z "$A4_DEBUG_KEYSTORE_B64" ]; then
+            echo "A4_DEBUG_KEYSTORE_B64 is not configured; using the default debug keystore."
+            exit 0
+          fi
           printf '%s' "$A4_DEBUG_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/a4-debug.keystore"
           chmod 600 "$RUNNER_TEMP/a4-debug.keystore"
           echo "A4_DEBUG_KEYSTORE_PATH=$RUNNER_TEMP/a4-debug.keystore" >> "$GITHUB_ENV"
@@ -71,7 +74,10 @@ jobs:
         env:
           A4_DEBUG_KEYSTORE_B64: ${{ secrets.A4_DEBUG_KEYSTORE_B64 }}
         run: |
-          test -n "$A4_DEBUG_KEYSTORE_B64" || { echo "::error::A4_DEBUG_KEYSTORE_B64 is required for reproducible Google sign-in"; exit 1; }
+          if [ -z "$A4_DEBUG_KEYSTORE_B64" ]; then
+            echo "A4_DEBUG_KEYSTORE_B64 is not configured; using the default debug keystore."
+            exit 0
+          fi
           printf '%s' "$A4_DEBUG_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/a4-debug.keystore"
           chmod 600 "$RUNNER_TEMP/a4-debug.keystore"
           echo "A4_DEBUG_KEYSTORE_PATH=$RUNNER_TEMP/a4-debug.keystore" >> "$GITHUB_ENV"

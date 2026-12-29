@@ -1,0 +1,47 @@
+# Reconstructed 2026-12-12 from the deployed Worker's live settings.
+# Secrets (GOOGLE_CLIENT_ID, STRATA_API_KEY, LIVEKIT_*, etc.) are managed
+# outside this file and preserved across deploys. GOOGLE_DESKTOP_CLIENT_ID
+# below is a public identifier (Google OAuth desktop-app client).
+name = "dominion-cloud"
+main = "src/index.js"
+compatibility_date = "2026-11-18"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_id = "<D1_DATABASE_ID>"
+
+[[kv_namespaces]]
+binding = "A4_ASSETS"
+id = "<KV_NAMESPACE_ID>"
+
+[[vpc_services]]
+binding = "STRATA"
+service_id = "<VPC_SERVICE_ID>"
+
+[browser]
+binding = "BROWSER"
+
+[exports]
+AssistantSocket = { type = "durable-object", storage = "sqlite" }
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+A4_GATEWAY_ACCOUNT_ID = "<CLOUDFLARE_ACCOUNT_ID>"
+A4_GATEWAY_ID = "dominion"
+A4_GATEWAY_ONLY = "1"
+BLOCKRUN_FREE_ENABLED = "0"
+EXTERNAL_FREE_ENABLED = "1"
+GROQ_FREE_ENABLED = "1"
+GROQ_VOICE_FREE_ENABLED = "1"
+KEYLESS_FREE_ENABLED = "0"
+KILO_FREE_ENABLED = "1"
+LIVEKIT_SPEECH_FREE_CONFIRMED = "1"
+LIVEKIT_URL = "wss://<YOUR_LIVEKIT_SUBDOMAIN>.livekit.cloud"
+OPENROUTER_FREE_ENABLED = "1"
+STRATA_FREE_ENABLED = "1"
+GOOGLE_DESKTOP_CLIENT_ID = "your-google-desktop-client-id.apps.googleusercontent.com"
+TEST_ACCOUNT_IDS = "google:<TEST_GOOGLE_ACCOUNT_ID>"
+TEST_DAILY_LIMIT = "1000"

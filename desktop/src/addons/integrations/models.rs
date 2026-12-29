@@ -1,0 +1,2262 @@
+use crate::state::AppState;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use tokio::process::{Child, Command};
+
+#[path = "models/sysinfo.rs"]
+mod sysinfo;
+use sysinfo::{available_memory, total_memory, gpu_memory_snapshot};
+#[path = "models/install.rs"]
+mod install;
+// Parent entry points (install_runtime) and runtime_snapshot call into the
+// install submodule; progress helpers are exercised by the test suite only.
+use install::{
+    brew_bin, install_active, install_brew_voice, install_llama_server,
+    install_mlx_runtime, install_piper, install_snapshot, set_install,
+};
+#[cfg(test)]
+use install::{install_progress, runnable_voice_binary};
+// Public API surface: the web API reaches these through crate::engine::models.
+pub use install::{runtimes, voice_bin};
+
+const RUNTIME_PORT: u16 = 4319;
+const PROVIDER_ID: &str = "dominion-native";
+const MODEL_KIND: &str = "model_job";
+const EXTERNAL_KIND: &str = "external_model";
+pub static RUNTIME_CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+#[path = "models/download.rs"]
+mod download;
+pub use download::{jobs, start_download_at_revision, pause_job, resume_job, cancel_job};
+// Test-only helpers live with the download implementation but are exercised
+// from the parent module's test suite; gate them so production builds do not
+// warn about unused re-exports.
+#[cfg(test)]
+pub(crate) use download::{content_range_starts_at, file_sha256, partial_download_path, promote_download_file, valid_hf_revision};
+
+struct Runtime {
+    child: Option<Child>,
+    status: String,
+    id: String,
+    name: String,
+    engine: String,
+    backend: String,
+    model_key: String,
+    error: String,
+    logs: Vec<String>,
+}
+
+fn runtime() -> &'static Mutex<Runtime> {
+    static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        Mutex::new(Runtime {
+            child: None,
+            status: "idle".into(),
+            id: String::new(),
+            name: String::new(),
+            engine: String::new(),
+            backend: String::new(),
+            model_key: String::new(),
+            error: String::new(),
+            logs: Vec::new(),
+        })
+    })
+}
+
+pub fn models_dir(state: &AppState) -> PathBuf {
+    state.config.data_dir.join("models")
+}
+
+fn safe_repo(repo: &str) -> Result<String, String> {
+    let parts = repo.trim().split('/').collect::<Vec<_>>();
+    if parts.len() != 2
+        || parts.iter().any(|part| {
+            part.is_empty()
+                || *part == "."
+                || *part == ".."
+                || part.starts_with('.')
+                || part.len() > 128
+                || !part
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+        })
+    {
+        return Err("Hugging Face 저장소는 owner/name 형식이어야 합니다.".into());
+    }
+    Ok(parts.join("/"))
+}
+
+fn safe_relative(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.contains(':')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn mlx_models_root(state: &AppState) -> PathBuf {
+    models_dir(state).join("mlx")
+}
+
+fn legacy_mlx_models_root() -> Option<PathBuf> {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()?;
+    let path = PathBuf::from(home).join(".lmstudio/models");
+    path.is_dir().then_some(path)
+}
+
+/// New downloads stay in DOMINION's data directory. Models downloaded by
+/// older builds from the LM Studio models folder remain readable without
+/// duplicating multi-gigabyte files.
+fn mlx_search_roots(state: &AppState) -> Vec<PathBuf> {
+    let mut roots = vec![mlx_models_root(state)];
+    if let Some(legacy) = legacy_mlx_models_root() {
+        if !roots.contains(&legacy) {
+            roots.push(legacy);
+        }
+    }
+    roots
+}
+
+fn target_root(state: &AppState, format: &str, repo: &str) -> PathBuf {
+    if format == "mlx" {
+        mlx_models_root(state).join(repo)
+    } else {
+        models_dir(state).join(repo.replace('/', "--"))
+    }
+}
+
+fn find_lms_key(repo: &str) -> Option<String> {
+    let lms = lms_bin()?;
+    let output = std::process::Command::new(lms)
+        .args(["ls", "--json"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let items: Vec<Value> = serde_json::from_slice(&output.stdout).ok()?;
+    items.into_iter().find_map(|item| {
+        let path = item["path"].as_str().unwrap_or("");
+        let key = item["modelKey"].as_str().unwrap_or("");
+        (path == repo && !key.is_empty()).then(|| key.to_string())
+    })
+}
+
+
+/* A split GGUF is ONE model: llama.cpp needs every numbered part beside
+ * the first shard. Never advertise a partial set as a usable model. */
+fn gguf_shard_parts(path: &str) -> Option<(String, usize, usize)> {
+    let stem = path.strip_suffix(".gguf")?;
+    let (head, total_text) = stem.rsplit_once("-of-")?;
+    let (prefix, number_text) = head.rsplit_once('-')?;
+    if number_text.len() != 5 || total_text.len() != 5
+        || !number_text.bytes().all(|b| b.is_ascii_digit())
+        || !total_text.bytes().all(|b| b.is_ascii_digit())
+    { return None; }
+    let number = number_text.parse::<usize>().ok()?;
+    let total = total_text.parse::<usize>().ok()?;
+    (number > 0 && total > 1 && total <= 256 && number <= total)
+        .then(|| (prefix.to_string(), number, total))
+}
+
+/// Local split GGUF imports and external registrations must include all
+/// numbered shards. A single shard is not a usable model.
+fn local_gguf_parts(file: &Path) -> Result<Vec<PathBuf>, String> {
+    let name = file.file_name().and_then(|name| name.to_str())
+        .ok_or("GGUF 파일 이름을 읽을 수 없습니다.")?;
+    let Some((prefix, number, total)) = gguf_shard_parts(name) else {
+        return Ok(vec![file.to_path_buf()]);
+    };
+    if number != 1 {
+        return Err("분할 GGUF 모델의 첫 번째 조각을 선택하세요.".into());
+    }
+    let parent = file.parent().unwrap_or_else(|| Path::new("."));
+    let parts = (1..=total)
+        .map(|index| parent.join(format!("{prefix}-{index:05}-of-{total:05}.gguf")))
+        .collect::<Vec<_>>();
+    if parts.iter().any(|part| !part.is_file()) {
+        return Err("분할 GGUF 모델의 조각이 누락되었습니다. 같은 폴더에 모든 조각을 두세요.".into());
+    }
+    Ok(parts)
+}
+
+fn gguf_download_options(siblings: &[Value]) -> Vec<Value> {
+    let mut options = Vec::new();
+    let mut groups = std::collections::BTreeMap::<
+        (String, usize), std::collections::BTreeMap<usize, (String, u64)>
+    >::new();
+    for sibling in siblings {
+        let Some(file) = sibling["rfilename"].as_str() else { continue };
+        if !file.to_ascii_lowercase().ends_with(".gguf") || !safe_relative(file) { continue; }
+        let size = sibling["size"].as_u64().unwrap_or(0);
+        if let Some((prefix, number, total)) = gguf_shard_parts(file) {
+            groups.entry((prefix, total)).or_default()
+                .insert(number, (file.to_string(), size));
+            continue;
+        }
+        let quantization = file.strip_suffix(".gguf").unwrap_or(file)
+            .rsplit('-').next().unwrap_or("").to_uppercase();
+        options.push(json!({
+            "id": file, "format": "gguf",
+            "label": file.rsplit('/').next().unwrap_or(file),
+            "quantization": quantization, "bytes": size,
+            "sizeLabel": format_bytes(size), "files": [file], "shards": 1
+        }));
+    }
+    for ((prefix, total), group) in groups {
+        if group.len() != total || !(1..=total).all(|i| group.contains_key(&i)) {
+            continue;
+        }
+        let files = (1..=total).map(|i| group[&i].0.clone()).collect::<Vec<_>>();
+        let bytes = group.values().map(|(_, size)| *size).sum::<u64>();
+        let name = prefix.rsplit('/').next().unwrap_or(&prefix);
+        options.push(json!({
+            "id": files[0], "format": "gguf",
+            "label": format!("{name} · {total} parts"),
+            "quantization": "", "bytes": bytes, "sizeLabel": format_bytes(bytes),
+            "files": files, "shards": total
+        }));
+    }
+    options
+}
+
+fn validated_gguf_files(option: &str, requested: Vec<String>) -> Result<Vec<String>, String> {
+    let file = option.trim_start_matches('/').to_string();
+    if !file.to_ascii_lowercase().ends_with(".gguf") || !safe_relative(&file) {
+        return Err("다운로드할 GGUF 파일을 확인하세요.".into());
+    }
+    let files = if requested.is_empty() { vec![file.clone()] } else { requested };
+    if files.len() == 1 && files[0] == file && gguf_shard_parts(&file).is_none() {
+        return Ok(files);
+    }
+    let Some((prefix, number, total)) = gguf_shard_parts(&file) else {
+        return Err("GGUF 파일 목록과 선택한 모델이 일치하지 않습니다.".into());
+    };
+    if number != 1 || files.len() != total
+        || files.iter().enumerate().any(|(index, path)| {
+            !safe_relative(path) || gguf_shard_parts(path).is_none_or(|(p, n, t)| {
+                p != prefix || n != index + 1 || t != total
+            })
+        })
+    {
+        return Err("분할 GGUF 모델은 모든 조각을 순서대로 함께 다운로드해야 합니다.".into());
+    }
+    Ok(files)
+}
+
+fn mlx_download_files(siblings: &[Value]) -> Option<Value> {
+    let mut files = Vec::new();
+    let mut has_config = false;
+    let mut shards = 0usize;
+    let mut bytes = 0u64;
+    for sibling in siblings {
+        let Some(file) = sibling.get("rfilename").and_then(Value::as_str) else {
+            continue;
+        };
+        let lower = file.to_ascii_lowercase();
+        if lower.starts_with("original/") || lower.starts_with("onnx/") {
+            continue;
+        }
+        let include = lower == "config.json"
+            || lower.ends_with(".safetensors")
+            || lower.ends_with(".safetensors.index.json")
+            || matches!(
+                lower.rsplit('/').next().unwrap_or(""),
+                "tokenizer.json"
+                    | "tokenizer_config.json"
+                    | "special_tokens_map.json"
+                    | "vocab.json"
+                    | "merges.txt"
+                    | "added_tokens.json"
+                    | "generation_config.json"
+                    | "preprocessor_config.json"
+                    | "chat_template.jinja"
+            );
+        if !include || !safe_relative(file) {
+            continue;
+        }
+        if lower == "config.json" {
+            has_config = true;
+        }
+        if lower.ends_with(".safetensors") {
+            shards += 1;
+        }
+        let size = sibling.get("size").and_then(Value::as_u64).unwrap_or(0);
+        bytes += size;
+        files.push(json!({"path": file, "bytes": size}));
+    }
+    if !has_config || shards == 0 {
+        return None;
+    }
+    let paths = files
+        .iter()
+        .map(|file| file["path"].clone())
+        .collect::<Vec<_>>();
+    Some(json!({
+        "id": "mlx",
+        "format": "mlx",
+        "label": format!("MLX · {shards} shard{}", if shards == 1 { "" } else { "s" }),
+        "quantization": "",
+        "bytes": bytes,
+        "sizeLabel": format_bytes(bytes),
+        "files": paths,
+        "fileSizes": files,
+        "shards": shards,
+    }))
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1_073_741_824 {
+        format!("{:.1} GB", bytes as f64 / 1_073_741_824.0)
+    } else if bytes >= 1_048_576 {
+        format!("{:.0} MB", bytes as f64 / 1_048_576.0)
+    } else {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    }
+}
+
+/// Installed local models: GGUF files under the data dir (recursive).
+pub fn installed(state: &AppState) -> Vec<Value> {
+    let dir = models_dir(state);
+    let mut found = Vec::new();
+    walk(&dir, 0, &mut found);
+    let lms = lmstudio_models();
+    let indexed = lms
+        .iter()
+        .filter_map(|model| model["repo"].as_str().map(str::to_string))
+        .collect::<std::collections::HashSet<_>>();
+    let gguf = found.into_iter()
+        .filter(|path| path.extension().and_then(|value| value.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf")))
+        .collect::<Vec<_>>();
+    let available = gguf.iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect::<std::collections::HashSet<_>>();
+    gguf.into_iter()
+        .filter(|path| {
+            let path = path.to_string_lossy();
+            match gguf_shard_parts(&path) {
+                None => true,
+                Some((prefix, number, total)) => number == 1
+                    && (2..=total).all(|index|
+                        available.contains(&format!("{prefix}-{index:05}-of-{total:05}.gguf"))),
+            }
+        })
+        .filter_map(|path| {
+            let metadata = std::fs::metadata(&path).ok()?;
+            let bytes = if let Some((prefix, _, total)) =
+                gguf_shard_parts(&path.to_string_lossy()) {
+                (1..=total).map(|index|
+                    std::fs::metadata(format!("{prefix}-{index:05}-of-{total:05}.gguf"))
+                        .map(|m| m.len()).unwrap_or(0)).sum()
+            } else { metadata.len() };
+            let relative = path
+                .strip_prefix(&dir)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let file = path
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string())
+                .unwrap_or_else(|| relative.clone());
+            Some(json!({
+                "id": relative,
+                "repo": relative.trim_end_matches(".gguf"),
+                "optionId": file,
+                "source": "local",
+                "format": "gguf",
+                "label": file,
+                "bytes": bytes,
+                "sizeLabel": format_bytes(bytes),
+                "installedAt": metadata.modified().ok()
+                    .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()),
+            }))
+        })
+        .chain(state.store.all(EXTERNAL_KIND).into_iter().filter_map(|record| {
+            let path = Path::new(record["path"].as_str()?);
+            external_model(record["id"].as_str()?, path)
+        }))
+        .chain(lms)
+        .chain(local_mlx_models(state).into_iter().filter(|model| {
+            model["repo"]
+                .as_str()
+                .is_some_and(|repo| !indexed.contains(repo))
+        }))
+        .collect()
+}
+
+/// MLX repositories downloaded directly from Hugging Face. LM Studio indexes
+/// them from its own model directory; until it does, they are still visible in
+/// the library so the download is not silently lost.
+fn local_mlx_models(state: &AppState) -> Vec<Value> {
+    let mut models = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for root in mlx_search_roots(state) {
+        let mut found = Vec::new();
+        walk_dirs(&root, 0, &mut found);
+        for model in found.into_iter().filter_map(|dir| mlx_model_from_dir(&dir, &root)) {
+            if let Some(repo) = model["repo"].as_str() {
+                if seen.insert(repo.to_string()) {
+                    models.push(model);
+                }
+            }
+        }
+    }
+    models
+}
+
+fn mlx_model_from_dir(dir: &Path, root: &Path) -> Option<Value> {
+            let config = dir.join("config.json");
+            if !config.is_file() || !mlx_dir_complete(&dir) {
+                return None;
+            }
+            let mut bytes = 0u64;
+            let mut shards = 0usize;
+            for entry in std::fs::read_dir(&dir).ok()?.flatten() {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.ends_with(".safetensors") {
+                    shards += 1;
+                    bytes += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+                }
+            }
+            if shards == 0 {
+                return None;
+            }
+            let repo = dir
+                .strip_prefix(root)
+                .ok()?
+                .to_string_lossy()
+                .replace('\\', "/");
+            Some(json!({
+                "id": format!("mlx:{repo}"),
+                "repo": repo,
+                "optionId": "mlx",
+                "source": "mlx-download",
+                "format": "mlx",
+                "label": repo.rsplit('/').next().unwrap_or(&repo),
+                "bytes": bytes,
+                "sizeLabel": format_bytes(bytes),
+                "engine": "MLX (DOMINION runtime)",
+                "installedAt": Value::Null,
+            }))
+}
+
+fn walk_dirs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.push(path.clone());
+            walk_dirs(&path, depth + 1, found);
+        }
+    }
+}
+
+/// Models already managed by LM Studio (including its native MLX runtime).
+fn lmstudio_models() -> Vec<Value> {
+    let Some(lms) = lms_bin() else {
+        return Vec::new();
+    };
+    let Ok(output) = std::process::Command::new(lms)
+        .args(["ls", "--json"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let Ok(items) = serde_json::from_slice::<Vec<Value>>(&output.stdout) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter(|item| item["type"] == "llm")
+        .filter_map(|item| {
+            let key = item["modelKey"].as_str()?.to_string();
+            let raw_format = item["format"].as_str().unwrap_or("gguf");
+            let format = if raw_format == "safetensors" || raw_format == "mlx" {
+                "mlx"
+            } else {
+                "gguf"
+            };
+            let bytes = item["sizeBytes"].as_u64().unwrap_or(0);
+            Some(json!({
+                "id": format!("lms:{key}"),
+                "repo": item["path"].as_str().unwrap_or_else(|| item["publisher"].as_str().unwrap_or(&key)),
+                "optionId": key,
+                "source": "lmstudio",
+                "format": format,
+                "label": item["displayName"].as_str().unwrap_or(&key),
+                "bytes": bytes,
+                "sizeLabel": format_bytes(bytes),
+                "engine": if format == "mlx" { "MLX (LM Studio)" } else { "LM Studio (GGUF)" },
+                "installedAt": Value::Null,
+            }))
+        })
+        .collect()
+}
+
+fn lms_bin() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("DOMINION_LMS_BIN") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()?;
+    let path = PathBuf::from(home).join(".lmstudio/bin/lms");
+    path.is_file().then_some(path)
+}
+
+fn llama_server_bin() -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" }))
+        .chain(
+            ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
+                .into_iter()
+                .map(PathBuf::from),
+        )
+        .find(|path| path.is_file())
+}
+
+fn llama_server_bin_for(state: &AppState) -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("DOMINION_LLAMA_SERVER") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let managed = state
+        .config
+        .data_dir
+        .join("bin")
+        .join(if cfg!(windows) {
+            "llama-server.exe"
+        } else {
+            "llama-server"
+        });
+    if managed.is_file() {
+        return Some(managed);
+    }
+    llama_server_bin()
+}
+
+/// Automatic installation is limited to platforms where the official
+/// llama.cpp release assets are known to run. Homebrew is preferred on macOS.
+fn llama_installable(state: &AppState) -> bool {
+    llama_server_bin_for(state).is_none()
+        && matches!(std::env::consts::OS, "macos" | "linux")
+        && matches!(std::env::consts::ARCH, "aarch64" | "x86_64")
+}
+
+fn mlx_runtime_dir(state: &AppState) -> PathBuf {
+    state.config.data_dir.join("mlx-runtime")
+}
+
+fn mlx_runtime_python(state: &AppState) -> Option<PathBuf> {
+    let dir = mlx_runtime_dir(state);
+    let python = dir.join(if cfg!(windows) { "Scripts/python.exe" } else { "bin/python" });
+    (python.is_file() && dir.join(".ready").is_file()).then_some(python)
+}
+
+fn mlx_installable(state: &AppState) -> bool {
+    mlx_runtime_python(state).is_none()
+        && cfg!(target_os = "macos")
+        && cfg!(target_arch = "aarch64")
+}
+
+/// Resolve a downloaded MLX repository below the managed models root.
+fn mlx_dir_complete(dir: &Path) -> bool {
+    if !dir.join("config.json").is_file() {
+        return false;
+    }
+    let mut has_weights = false;
+    let mut has_tokenizer = dir.join("tokenizer.json").is_file()
+        || dir.join("tokenizer_config.json").is_file()
+        || dir.join("tokenizer.model").is_file();
+    for entry in std::fs::read_dir(dir).ok().into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.ends_with(".safetensors") {
+            has_weights = true;
+        }
+        if name == "tokenizer.json" || name == "tokenizer_config.json" || name == "tokenizer.model" {
+            has_tokenizer = true;
+        }
+    }
+    has_weights && has_tokenizer
+}
+
+fn mlx_model_dir(state: &AppState, repo: &str) -> Option<PathBuf> {
+    mlx_search_roots(state)
+        .iter()
+        .find_map(|root| managed_model_dir(root, repo))
+        .filter(|dir| mlx_dir_complete(dir))
+}
+
+fn mlx_runtime_snapshot(state: &AppState) -> Value {
+    let standalone = mlx_runtime_python(state);
+    json!({
+        "available": standalone.is_some() || lms_bin().is_some(),
+        "backend": if standalone.is_some() { "mlx-lm" } else if lms_bin().is_some() { "LM Studio MLX" } else { "" },
+        "standalone": standalone.is_some(),
+        "installable": mlx_installable(state),
+        "path": standalone.map(|path| path.to_string_lossy().to_string()),
+        "installMethod": "python-venv",
+    })
+}
+
+pub async fn install_runtime(state: AppState, engine: &str) -> Result<Value, String> {
+    if engine == "whisper-cpp" {
+        return install_brew_voice(
+            state,
+            "whisper-cpp",
+            "whisper-cpp",
+            &["whisper-cli", "whisper-cpp"],
+        )
+        .await;
+    }
+    if engine == "piper" {
+        return install_piper(state).await;
+    }
+    if engine == "ollama" {
+        if let Some(path) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join("ollama"))
+            .find(|path| path.is_file())
+        {
+            return Ok(json!({
+                "status": "already_installed", "engine": "ollama",
+                "path": path.to_string_lossy(),
+                "setup": install_snapshot(),
+            }));
+        }
+        let brew = brew_bin().ok_or("Ollama 자동 설치에는 Homebrew가 필요합니다.")?;
+        if install_active() {
+            return Ok(json!({"status": "installing", "setup": install_snapshot()}));
+        }
+        set_install(json!({
+            "status": "downloading", "engine": "ollama", "backend": "homebrew",
+            "tag": "ollama", "downloaded": 0, "total": 0,
+            "file": "brew install ollama", "error": "",
+        }));
+        let task_state = state.clone();
+        tokio::spawn(async move {
+            let result = match tokio::time::timeout(
+                Duration::from_secs(900),
+                Command::new(&brew).args(["install", "ollama"]).output(),
+            )
+            .await
+            {
+                Ok(Ok(output)) if output.status.success() => json!({
+                    "status": "installed", "engine": "ollama", "backend": "homebrew",
+                    "tag": "ollama", "downloaded": 0, "total": 0,
+                    "file": "", "error": "",
+                }),
+                Ok(Ok(output)) => json!({
+                    "status": "failed", "engine": "ollama", "backend": "homebrew",
+                    "tag": "ollama", "downloaded": 0, "total": 0,
+                    "file": "", "error": String::from_utf8_lossy(&output.stderr).trim(),
+                }),
+                Ok(Err(error)) => json!({
+                    "status": "failed", "engine": "ollama", "backend": "homebrew",
+                    "tag": "ollama", "downloaded": 0, "total": 0,
+                    "file": "", "error": error.to_string(),
+                }),
+                Err(_) => json!({
+                    "status": "failed", "engine": "ollama", "backend": "homebrew",
+                    "tag": "ollama", "downloaded": 0, "total": 0,
+                    "file": "", "error": "Ollama installation timed out",
+                }),
+            };
+            set_install(result);
+            let _ = task_state;
+        });
+        return Ok(json!({
+            "status": "installing",
+            "setup": install_snapshot(),
+            "capabilities": runtime_snapshot(&state)["capabilities"],
+        }));
+    }
+    if !matches!(engine, "mlx" | "mlx-lm") {
+        return install_llama_server(state).await;
+    }
+    if let Some(python) = mlx_runtime_python(&state) {
+        let version = std::fs::read_to_string(mlx_runtime_dir(&state).join(".ready"))
+            .unwrap_or_default();
+        set_install(json!({
+            "status": "installed", "engine": "mlx", "backend": "mlx-lm",
+            "path": python.to_string_lossy(), "version": version, "tag": "mlx-lm",
+            "downloaded": 0, "total": 0, "file": "", "error": "",
+        }));
+        return Ok(json!({
+            "status": "already_installed",
+            "engine": "mlx",
+            "path": python.to_string_lossy(),
+            "version": version,
+            "setup": install_snapshot(),
+            "capabilities": runtime_snapshot(&state)["capabilities"],
+        }));
+    }
+    if !(cfg!(target_os = "macos") && cfg!(target_arch = "aarch64")) {
+        return Err("MLX 실행기는 Apple Silicon macOS에서만 자동 설치할 수 있습니다.".into());
+    }
+    if install_active() {
+        return Ok(json!({"status": "installing", "setup": install_snapshot()}));
+    }
+    set_install(json!({
+        "status": "checking", "engine": "mlx", "backend": "mlx-lm",
+        "tag": "mlx-lm", "downloaded": 0, "total": 0,
+        "file": "python -m venv mlx-runtime", "error": "",
+    }));
+    let task_state = state.clone();
+    tokio::spawn(async move {
+        let result = match install_mlx_runtime(&task_state).await {
+            Ok(result) => result,
+            Err(error) => json!({
+                "status": "failed", "engine": "mlx", "backend": "mlx-lm",
+                "tag": "mlx-lm", "downloaded": 0, "total": 0,
+                "file": "", "error": error,
+                "updatedAt": chrono::Utc::now().to_rfc3339(),
+            }),
+        };
+        set_install(result);
+    });
+    Ok(json!({
+        "status": "installing",
+        "setup": install_snapshot(),
+        "capabilities": runtime_snapshot(&state)["capabilities"],
+    }))
+}
+
+fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            walk(&path, depth + 1, found);
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+pub fn import_local(state: &AppState, file_path: &str) -> Result<Value, String> {
+    let source = PathBuf::from(file_path.trim());
+    if !source.is_file() {
+        return Err("파일을 찾을 수 없습니다.".into());
+    }
+    let extension = source
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if extension != "gguf" {
+        return Err("지금은 GGUF 파일만 가져올 수 있습니다.".into());
+    }
+    let parts = local_gguf_parts(&source)?;
+    let dir = models_dir(state);
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let name = source
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .ok_or("파일 이름이 없습니다.")?;
+    // Preserve every sibling when importing a sharded model. Copying only the
+    // selected first shard made it disappear from the installed-model list.
+    for part in parts {
+        let part_name = part.file_name().ok_or("GGUF 조각 파일 이름이 없습니다.")?;
+        let target = dir.join(part_name);
+        if part != target {
+            std::fs::copy(&part, &target).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(installed(state)
+        .into_iter()
+        .find(|item| item.get("id").and_then(|value| value.as_str()) == Some(name.as_str()))
+        .unwrap_or_else(|| json!({ "id": name })))
+}
+
+fn external_model(id: &str, path: &Path) -> Option<Value> {
+    let label = path.file_name()?.to_str()?;
+    let metadata = path.metadata().ok()?;
+    if metadata.is_file() && label.to_ascii_lowercase().ends_with(".gguf") {
+        let parts = local_gguf_parts(path).ok()?;
+        let bytes = parts.iter().try_fold(0u64, |sum, part| {
+            sum.checked_add(part.metadata().ok()?.len())
+        })?;
+        return Some(json!({
+            "id": format!("external:{id}"), "repo": label, "label": label,
+            "source": "external", "format": "gguf", "bytes": bytes,
+            "shards": parts.len(), "externalPath": path, "installedAt": null
+        }));
+    }
+    if metadata.is_dir() && path.join("config.json").is_file() {
+        let mut bytes = 0u64;
+        let mut shards = 0usize;
+        for entry in std::fs::read_dir(path).ok()?.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.ends_with(".safetensors") {
+                shards += 1;
+                bytes += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+            }
+        }
+        if shards == 0 {
+            return None;
+        }
+        return Some(json!({
+            "id": format!("external:{id}"), "repo": label, "label": label,
+            "source": "external", "format": "mlx", "bytes": bytes,
+            "externalPath": path, "installedAt": null
+        }));
+    }
+    None
+}
+
+pub fn register_local(state: &AppState, file_path: &str) -> Result<Value, String> {
+    let path = Path::new(file_path.trim()).canonicalize().map_err(|_| "파일을 찾을 수 없습니다.")?;
+    let previous = state.store.all(EXTERNAL_KIND).into_iter()
+        .find(|record| record["path"].as_str() == path.to_str());
+    let id = previous.as_ref().and_then(|record| record["id"].as_str()).map(str::to_owned)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let model = external_model(&id, &path).ok_or("GGUF 파일 또는 MLX 모델 폴더를 선택하세요.")?;
+    state.store.put(EXTERNAL_KIND, &json!({"id":id,"path":path}))
+        .ok_or("모델 경로를 저장할 수 없습니다.")?;
+    state.bus.record(EXTERNAL_KIND, &json!({"id":id}));
+    Ok(model)
+}
+
+fn managed_model_path(state: &AppState, id: &str) -> Option<PathBuf> {
+    let root = models_dir(state).canonicalize().ok()?;
+    let relative = Path::new(id);
+    if relative.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
+        return None;
+    }
+    let path = root.join(relative);
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_file() || !path.canonicalize().ok()?.starts_with(&root)
+        || !path.extension()?.to_str()?.eq_ignore_ascii_case("gguf") {
+        return None;
+    }
+    Some(path)
+}
+
+/// Resolve a repository id below a models root without allowing traversal.
+/// Lexical `starts_with` is not enough: `root/a/../../b` still starts with
+/// `root` component-wise. Canonicalize and re-check the final directory, and
+/// reject symlinks that escape the root.
+fn managed_model_dir(root: &Path, repo: &str) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let relative = Path::new(repo);
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let path = root.join(relative).canonicalize().ok()?;
+    if path == root || !path.starts_with(&root) || !path.is_dir() {
+        return None;
+    }
+    Some(path)
+}
+
+pub fn remove_installed(state: &AppState, id: &str) -> Result<(), String> {
+    if runtime().lock().unwrap().id == id {
+        return Err("실행 중인 모델은 먼저 중지하세요.".into());
+    }
+    if let Some(record) = id.strip_prefix("external:") {
+        if !state.store.remove(EXTERNAL_KIND, record) {
+            return Err("등록된 모델을 찾을 수 없습니다.".into());
+        }
+    } else if let Some(repo) = id.strip_prefix("mlx:") {
+        let path = mlx_model_dir(state, repo)
+            .ok_or("다운로드한 MLX 모델을 찾을 수 없습니다.")?;
+        std::fs::remove_dir_all(path).map_err(|error| error.to_string())?;
+    } else {
+        let path = managed_model_path(state, id).ok_or("DOMINION이 관리하는 모델 파일을 찾을 수 없습니다.")?;
+        if let Some((prefix, number, total)) = gguf_shard_parts(&path.to_string_lossy()) {
+            if number != 1 {
+                return Err("분할 GGUF 모델은 첫 조각에서 제거해야 합니다.".into());
+            }
+            // Delete the full model, not just shard one. Otherwise gigabytes
+            // remain orphaned on disk but disappear from the installed list.
+            let parts = (1..=total)
+                .map(|index| PathBuf::from(format!("{prefix}-{index:05}-of-{total:05}.gguf")))
+                .collect::<Vec<_>>();
+            if !parts.iter().all(|part| part.is_file()) {
+                return Err("분할 GGUF 조각이 누락되어 모델을 제거할 수 없습니다.".into());
+            }
+            for part in parts {
+                std::fs::remove_file(part).map_err(|error| error.to_string())?;
+            }
+        } else {
+            std::fs::remove_file(path).map_err(|error| error.to_string())?;
+        }
+    }
+    state.bus.record(EXTERNAL_KIND, &json!({"id":id}));
+    Ok(())
+}
+
+pub fn runtime_snapshot(state: &AppState) -> Value {
+    let (status, id, name, engine, backend, error, logs) = {
+        let mut guard = runtime().lock().unwrap();
+        if let Some(child) = guard.child.as_mut() {
+            if let Ok(Some(exit)) = child.try_wait() {
+                guard.status = "error".into();
+                guard.error = format!("{} 종료 (exit {exit})", guard.engine);
+                guard.child = None;
+            }
+        }
+        (
+            guard.status.clone(), guard.id.clone(), guard.name.clone(),
+            guard.engine.clone(), guard.backend.clone(), guard.error.clone(),
+            guard.logs.iter().rev().take(20).cloned().collect::<Vec<_>>(),
+        )
+    };
+    // Hardware probes can spawn tools: do not hold the runtime lock while probing.
+    let free_memory = available_memory();
+    let total_memory = total_memory();
+    let gpu = gpu_memory_snapshot();
+    json!({
+        "status": status,
+        "id": id,
+        "name": name,
+        "model": state.store.get(crate::kinds::provider::PROVIDER, PROVIDER_ID).and_then(|provider| provider["model"].as_str().map(str::to_owned)),
+        "context": state.store.get(crate::kinds::provider::PROVIDER, PROVIDER_ID).and_then(|provider| provider.get("runtimeContext").cloned()),
+        "engine": if engine.is_empty() { "none".to_string() } else { engine },
+        "backend": backend,
+        "port": RUNTIME_PORT,
+        "error": error,
+        "logs": logs.into_iter().rev().collect::<Vec<_>>(),
+        "setup": install_snapshot(),
+        "capabilities": {
+            "gguf": { "available": lms_bin().is_some() || llama_server_bin_for(state).is_some(), "backend": "llama.cpp", "installable": llama_installable(state), "path": llama_server_bin_for(state).map(|path| path.to_string_lossy().to_string()), "installMethod": if cfg!(target_os="macos") && brew_bin().is_some() { "homebrew" } else { "release" } },
+            "mlx": mlx_runtime_snapshot(state),
+            "lmstudio": { "available": lms_bin().is_some() },
+            "memory": {
+                "total": total_memory,
+                "free": free_memory,
+                "platform": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+            },
+            "gpu": gpu,
+        }
+    })
+}
+
+/// Only an observed loaded window belongs in discovered capabilities. Requested
+/// limits remain owner declarations and are never presented as measurements.
+fn record_runtime_context(
+    provider: &mut Value,
+    requested: Option<u64>,
+    observed: Option<u64>,
+    source: &str,
+) -> Result<(), String> {
+    let requested = requested.filter(|tokens| *tokens > 0);
+    if let (Some(requested), Some(loaded)) = (requested, observed) {
+        if requested > loaded {
+            return Err(format!("요청한 컨텍스트({requested} 토큰)보다 실행기의 실제 컨텍스트({loaded} 토큰)가 작습니다. 실행기 설정을 확인하세요."));
+        }
+    }
+    if let Some(tokens) = requested {
+        provider["contextTokens"] = json!(tokens);
+        provider["contextTokensSource"] = json!("owner-request");
+    }
+    let declared = crate::engine::gateway::ModelCapabilities::for_route(
+        provider, provider["model"].as_str().unwrap_or("")
+    ).context_window;
+    if let (Some(declared), Some(loaded)) = (declared, observed) {
+        if declared > loaded {
+            return Err(format!("설정된 컨텍스트({declared} 토큰)보다 실행기의 실제 컨텍스트({loaded} 토큰)가 작습니다. 모델과 엔드포인트의 명시 컨텍스트 설정을 확인하세요."));
+        }
+    }
+    provider["runtimeContext"] = json!({
+        "mode": if requested.is_some() { "explicit" } else { "automatic" },
+        "requestedTokens": requested,
+        "declaredTokens": declared,
+        "loadedTokens": observed,
+        "source": if observed.is_some() { source } else { "unknown" },
+    });
+    if let Some(tokens) = observed {
+        let model = provider["model"].as_str().ok_or("실행 중인 모델 ID가 없습니다.")?.to_owned();
+        provider["observedModelCapabilities"][model] = json!({"contextTokens":tokens,"source":source});
+    }
+    Ok(())
+}
+
+/// Missing load settings cannot prove that an old provider value was a default.
+/// Keep existing declarations; only explicit context: 0 clears the root request.
+fn preserve_context_declarations(provider: &mut Value, previous: Option<&Value>, context: Option<u64>) {
+    if let Some(previous) = previous {
+        for key in ["capabilities", "modelCapabilities", "endpointCapabilities", "endpointModelCapabilities", "endpointId", "maxOutputTokens"] {
+            if let Some(value) = previous.get(key) {
+                provider[key] = value.clone();
+            }
+        }
+        if context != Some(0) {
+            for key in ["contextTokens", "contextWindow", "contextTokensSource"] {
+                if let Some(value) = previous.get(key) {
+                    provider[key] = value.clone();
+                }
+            }
+        }
+    }
+}
+
+fn fail_runtime_context(
+    state: &AppState,
+    id: &str,
+    previous: Option<&Value>,
+    mut error: String,
+) -> String {
+    // unload stops only our child/owned LM Studio instance, never its server
+    // or an instance we merely reused. Preserve settings of the stopped route.
+    unload(state);
+    if let Some(previous) = previous {
+        let mut provider = previous.clone();
+        provider["enabled"] = json!(false);
+        if let Some(saved) = state.store.put(crate::kinds::provider::PROVIDER, &provider) {
+            state.bus.record(crate::kinds::provider::PROVIDER, &saved);
+        } else {
+            error.push_str(" 이전 모델 제공자 설정을 복원하지 못했습니다.");
+        }
+    }
+    let mut guard = runtime().lock().unwrap();
+    guard.status = "error".into();
+    guard.id = id.to_owned();
+    guard.name = id.to_owned();
+    guard.error = error.clone();
+    error
+}
+
+fn llama_loaded_context(props: &Value) -> Option<u64> {
+    props.pointer("/default_generation_settings/n_ctx")
+        .and_then(Value::as_u64).filter(|tokens| *tokens > 0)
+}
+
+fn lmstudio_loaded_context(models: &Value, served: &str) -> Option<u64> {
+    models["models"].as_array()?.iter()
+        .filter_map(|model| model["loaded_instances"].as_array())
+        .flatten().find_map(|instance| {
+            (instance["id"].as_str() == Some(served))
+                .then(|| instance.pointer("/config/context_length").and_then(Value::as_u64)
+                    .filter(|tokens| *tokens > 0)).flatten()
+        })
+}
+
+fn lmstudio_load_arguments(key: &str, identifier: &str, context: Option<u64>) -> Vec<String> {
+    let mut arguments = vec!["load".into(), key.into(), "--identifier".into(), identifier.into(), "--gpu".into(), "max".into()];
+    if let Some(tokens) = context.filter(|tokens| *tokens > 0) {
+        arguments.extend(["--context-length".into(), tokens.to_string()]);
+    }
+    arguments.push("--yes".into());
+    arguments
+}
+
+async fn load_mlx_standalone(
+    state: &AppState,
+    id: &str,
+    repo: &str,
+    context: Option<u64>,
+) -> Result<Value, String> {
+    let dir = mlx_model_dir(state, repo)
+        .ok_or("다운로드한 MLX 모델 디렉터리를 찾을 수 없습니다.")?;
+    let name = repo.rsplit('/').next().unwrap_or(repo);
+    load_mlx_from_dir(state, id, name, &dir, context).await
+}
+
+async fn load_mlx_from_dir(
+    state: &AppState,
+    id: &str,
+    name: &str,
+    dir: &Path,
+    context: Option<u64>,
+) -> Result<Value, String> {
+    if context.is_some_and(|tokens| tokens > 0) {
+        return Err("MLX 직접 실행기는 컨텍스트 크기 지정을 지원하지 않습니다. context 없이 모델 기본 설정으로 실행하세요.".into());
+    }
+    let python = mlx_runtime_python(state)
+        .ok_or("MLX 실행기가 설치되지 않았습니다. 모델 관리의 실행기 탭에서 설치하세요.")?;
+    if !mlx_dir_complete(dir) {
+        return Err("MLX 모델 파일이 완전하지 않습니다. config.json, safetensors, tokenizer 파일을 확인하세요.".into());
+    }
+    let previous_provider = state.store.get(crate::kinds::provider::PROVIDER, PROVIDER_ID);
+    unload(state);
+    {
+        let mut guard = runtime().lock().unwrap();
+        guard.status = "loading".into();
+        guard.id = id.to_string();
+        guard.name = name.to_string();
+        guard.engine = "MLX".into();
+        guard.backend = "mlx-lm".into();
+        guard.model_key.clear();
+        guard.error.clear();
+        guard.logs.clear();
+    }
+    let log_path = state.config.data_dir.join("mlx-server.log");
+    let log = std::fs::File::create(&log_path).map_err(|error| error.to_string())?;
+    let child = Command::new(python)
+        .args([
+            "-m",
+            "mlx_lm.server",
+            "--model",
+            &dir.to_string_lossy(),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &RUNTIME_PORT.to_string(),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::from(log))
+        .spawn()
+        .map_err(|error| format!("MLX 실행기 시작 실패: {error}"))?;
+    runtime().lock().unwrap().child = Some(child);
+    let client = reqwest::Client::new();
+    for _ in 0..600 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let exited = {
+            let mut guard = runtime().lock().unwrap();
+            guard
+                .child
+                .as_mut()
+                .and_then(|child| child.try_wait().ok().flatten())
+        };
+        if let Some(status) = exited {
+            let tail = std::fs::read_to_string(&log_path)
+                .unwrap_or_default()
+                .lines()
+                .rev()
+                .take(6)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n");
+            let message = format!("MLX 실행기가 종료되었습니다 (exit {status}): {tail}");
+            {
+                let mut guard = runtime().lock().unwrap();
+                guard.status = "error".into();
+                guard.error = message.clone();
+            }
+            return Err(message);
+        }
+        if let Ok(response) = client
+            .get(format!("http://127.0.0.1:{RUNTIME_PORT}/v1/models"))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+        {
+            if response.status().is_success() {
+                if let Ok(value) = response.json::<Value>().await {
+                    if let Some(served) = value["data"]
+                        .as_array()
+                        .and_then(|models| models.first())
+                        .and_then(|model| model["id"].as_str())
+                    {
+                        let mut provider = json!({
+                                "id": PROVIDER_ID,
+                                "name": "DOMINION Native",
+                                "baseUrl": format!("http://127.0.0.1:{RUNTIME_PORT}/v1"),
+                                "kind": "openai",
+                                "local": true,
+                                "enabled": true,
+                                "model": served,
+                                "nativeModelId": id,
+                                "description": "MLX runtime managed by the Rust engine",
+                            });
+                        preserve_context_declarations(&mut provider, previous_provider.as_ref(), context);
+                        if let Err(error) = record_runtime_context(&mut provider, None, None, "unknown") {
+                            return Err(fail_runtime_context(state, id, previous_provider.as_ref(), error));
+                        }
+                        let saved = state.store.put(crate::kinds::provider::PROVIDER, &provider)
+                        .ok_or("모델 제공자를 저장할 수 없습니다.")?;
+                        runtime().lock().unwrap().status = "ready".into();
+                        state.bus.record(crate::kinds::provider::PROVIDER, &saved);
+                        return Ok(runtime_snapshot(state));
+                    }
+                }
+            }
+        }
+    }
+    runtime().lock().unwrap().status = "error".into();
+    runtime().lock().unwrap().error = "MLX 실행기 응답 시간 초과".into();
+    Err("MLX 실행기 응답 시간 초과".into())
+}
+
+pub async fn load(state: &AppState, id: &str, context: Option<u64>) -> Result<Value, String> {
+    if let Some(key) = id.strip_prefix("lms:") {
+        return load_lmstudio(state, id, key, context).await;
+    }
+    if let Some(repo) = id.strip_prefix("mlx:") {
+        if mlx_runtime_python(state).is_some() {
+            return load_mlx_standalone(state, id, repo, context).await;
+        }
+        let key = find_lms_key(repo).ok_or(
+            "MLX 실행기가 없습니다. 모델 관리에서 MLX 실행기를 설치하거나 LM Studio를 설치하세요.",
+        )?;
+        return load_lmstudio(state, id, &key, context).await;
+    }
+    let resolved = if let Some(record) = id.strip_prefix("external:") {
+        state.store.get(EXTERNAL_KIND, record)
+            .and_then(|value| value["path"].as_str().map(PathBuf::from))
+            .filter(|path| external_model(record, path).is_some())
+    } else {
+        managed_model_path(state, id)
+    }.ok_or_else(|| format!("설치된 모델을 찾을 수 없습니다: {id}"))?;
+    // Voice weights are served by /api/voice/*, not by llama-server. Returning
+    // a distinct state keeps a downloaded Whisper model from being launched as
+    // a chat model.
+    {
+        let name = resolved
+            .file_name()
+            .map(|value| value.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let ext = resolved
+            .extension()
+            .map(|value| value.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let speech = (ext == "gguf" || ext == "bin" || ext == "onnx")
+            && (name.contains("whisper") || name.contains("ggml") || ext == "onnx");
+        if speech {
+            let kind = if ext == "onnx" { "piper" } else { "whisper" };
+            return Ok(json!({
+                "status": "voice_ready",
+                "kind": kind,
+                "id": id,
+                "model": resolved.to_string_lossy(),
+            }));
+        }
+    }
+    if resolved.is_dir() {
+        if mlx_runtime_python(state).is_none() {
+            return Err("MLX 실행기가 필요합니다. 모델 관리의 실행기 탭에서 설치하세요.".into());
+        }
+        let name = resolved
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("local-mlx")
+            .to_string();
+        return load_mlx_from_dir(state, id, &name, &resolved, context).await;
+    }
+    let llama_server = llama_server_bin_for(state)
+        .ok_or("llama-server를 찾을 수 없습니다. llama.cpp를 설치하거나 PATH를 확인하세요.")?;
+
+    let previous_provider = state.store.get(crate::kinds::provider::PROVIDER, PROVIDER_ID);
+    unload(state);
+    {
+        let mut guard = runtime().lock().unwrap();
+        guard.status = "loading".into();
+        guard.id = id.to_string();
+        guard.engine = "llama.cpp".into();
+        guard.backend = "llama".into();
+        guard.model_key = id.to_string();
+        guard.name = resolved
+            .file_name()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_else(|| id.to_string());
+        guard.error.clear();
+        guard.logs.clear();
+    }
+
+    let mut command = Command::new(llama_server);
+    command.args([
+        "-m",
+        &resolved.to_string_lossy(),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &RUNTIME_PORT.to_string(),
+        "-c",
+        &context.unwrap_or(0).to_string(),
+        "--alias",
+        id,
+        "-ngl",
+        "999",
+    ]);
+    command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        command.process_group(0);
+    }
+
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("llama-server 실행 실패: {error}"))?;
+    if let Some(stdout) = child.stdout.take() {
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                push_log(line);
+            }
+        });
+    }
+    if let Some(stderr) = child.stderr.take() {
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                push_log(line);
+            }
+        });
+    }
+    runtime().lock().unwrap().child = Some(child);
+
+    // Wait for llama-server to become healthy, then expose it as a provider so
+    // the existing chat engine can talk to it unchanged.
+    let client = reqwest::Client::new();
+    for _ in 0..120 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if let Ok(response) = client
+            .get(format!("http://127.0.0.1:{RUNTIME_PORT}/v1/models"))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+        {
+            if response.status().is_success()
+                && response.json::<Value>().await.is_ok_and(|data| {
+                    data["data"].as_array().is_some_and(|models| models.iter().any(|model| model["id"] == id))
+                })
+            {
+                let observed = match client.get(format!("http://127.0.0.1:{RUNTIME_PORT}/props"))
+                    .timeout(Duration::from_secs(2)).send().await {
+                    Ok(response) if response.status().is_success() => response.json::<Value>().await.ok()
+                        .and_then(|props| llama_loaded_context(&props)),
+                    _ => None,
+                };
+                let mut provider = json!({
+                        "id": PROVIDER_ID,
+                        "name": "DOMINION Native",
+                        "baseUrl": format!("http://127.0.0.1:{RUNTIME_PORT}/v1"),
+                        "kind": "openai",
+                        "local": true,
+                        "enabled": true,
+                        "model": id,
+                        "nativeModelId": id,
+                        "description": "llama.cpp runtime managed by the Rust engine",
+                    });
+                preserve_context_declarations(&mut provider, previous_provider.as_ref(), context);
+                if let Err(error) = record_runtime_context(&mut provider, context, observed, "llama.cpp /props") {
+                    return Err(fail_runtime_context(state, id, previous_provider.as_ref(), error));
+                }
+                let saved = state.store.put(crate::kinds::provider::PROVIDER, &provider);
+                let saved = saved.ok_or("모델 제공자를 저장할 수 없습니다.")?;
+                runtime().lock().unwrap().status = "ready".into();
+                state.bus.record(crate::kinds::provider::PROVIDER, &saved);
+                return Ok(runtime_snapshot(state));
+            }
+        }
+        let exited = runtime()
+            .lock()
+            .unwrap()
+            .child
+            .as_mut()
+            .and_then(|child| child.try_wait().ok())
+            .flatten();
+        if exited.is_some() {
+            let logs = runtime().lock().unwrap().logs.clone();
+            let mut guard = runtime().lock().unwrap();
+            guard.status = "error".into();
+            guard.error = format!(
+                "llama-server 가 시작 중 종료되었습니다: {}",
+                logs.last().cloned().unwrap_or_default()
+            );
+            return Err(guard.error.clone());
+        }
+    }
+
+    let mut guard = runtime().lock().unwrap();
+    guard.status = "error".into();
+    guard.error = "모델 로딩 시간이 초과되었습니다.".into();
+    Err(guard.error.clone())
+}
+
+async fn load_lmstudio(
+    state: &AppState,
+    id: &str,
+    key: &str,
+    context: Option<u64>,
+) -> Result<Value, String> {
+    let lms = lms_bin().ok_or("LM Studio CLI(lms)를 찾을 수 없습니다. LM Studio를 설치하세요.")?;
+    let previous_provider = state.store.get(crate::kinds::provider::PROVIDER, PROVIDER_ID);
+    unload(state);
+    {
+        let mut guard = runtime().lock().unwrap();
+        guard.status = "loading".into();
+        guard.id = id.to_string();
+        guard.name = key.to_string();
+        guard.engine = "MLX (LM Studio)".into();
+        guard.backend = "lmstudio".into();
+        guard.model_key.clear();
+        guard.error.clear();
+        guard.logs.clear();
+    }
+
+    let running = std::process::Command::new(&lms)
+        .args(["server", "status", "--json"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice::<Value>(&output.stdout).ok())
+        .and_then(|value| value["running"].as_bool())
+        .unwrap_or(false);
+    if !running {
+        let output = std::process::Command::new(&lms)
+            .args(["server", "start", "--port", "1234"])
+            .output()
+            .map_err(|error| format!("LM Studio 서버 시작 실패: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "LM Studio 서버 시작 실패: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    }
+
+    let running_models = Command::new(&lms)
+        .args(["ps", "--json"]).output().await
+        .ok().filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice::<Vec<Value>>(&output.stdout).ok())
+        .unwrap_or_default();
+    let served = match running_models.iter().find_map(|item| {
+        (item["modelKey"].as_str() == Some(key))
+            .then(|| item["identifier"].as_str())
+            .flatten()
+    }) {
+        Some(identifier) => identifier.to_owned(),
+        None => {
+            let identifier = format!("dominion-{}", uuid::Uuid::new_v4());
+            runtime().lock().unwrap().model_key = identifier.clone();
+            let output = Command::new(&lms)
+                .args(lmstudio_load_arguments(key, &identifier, context))
+                .output().await
+                .map_err(|error| format!("LM Studio 모델 로드 실패: {error}"))?;
+            if !output.status.success() {
+                return Err(format!("LM Studio 모델 로드 실패: {}", String::from_utf8_lossy(&output.stderr).trim()));
+            }
+            identifier
+        }
+    };
+
+    let client = reqwest::Client::new();
+    for _ in 0..240 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if let Ok(response) = client
+            .get("http://127.0.0.1:1234/v1/models")
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+        {
+            if response.status().is_success() {
+                let value: Value = response.json().await.unwrap_or_else(|_| json!({}));
+                if !value["data"].as_array().is_some_and(|items| {
+                    items.iter().any(|item| item["id"].as_str() == Some(served.as_str()))
+                }) {
+                    continue;
+                }
+                let observed = match client.get("http://127.0.0.1:1234/api/v1/models")
+                    .timeout(Duration::from_secs(2)).send().await {
+                    Ok(response) if response.status().is_success() => response.json::<Value>().await.ok()
+                        .and_then(|models| lmstudio_loaded_context(&models, &served)),
+                    _ => None,
+                };
+                let mut provider = json!({
+                        "id": PROVIDER_ID,
+                        "name": "DOMINION Native",
+                        "baseUrl": "http://127.0.0.1:1234/v1",
+                        "kind": "openai",
+                        "local": true,
+                        "enabled": true,
+                        "model": served,
+                        "nativeModelId": id,
+                        "toolMode": "native",
+                        "description": "LM Studio MLX runtime managed by the Rust engine",
+                    });
+                preserve_context_declarations(&mut provider, previous_provider.as_ref(), context);
+                if let Err(error) = record_runtime_context(&mut provider, context, observed, "lmstudio /api/v1/models") {
+                    return Err(fail_runtime_context(state, id, previous_provider.as_ref(), error));
+                }
+                let saved = state.store.put(crate::kinds::provider::PROVIDER, &provider);
+                let saved = saved.ok_or("모델 제공자를 저장할 수 없습니다.")?;
+                runtime().lock().unwrap().status = "ready".into();
+                state.bus.record(crate::kinds::provider::PROVIDER, &saved);
+                return Ok(runtime_snapshot(state));
+            }
+        }
+    }
+    Err("요청한 LM Studio 모델이 API 목록에서 확인되지 않았습니다.".into())
+}
+
+fn push_log(line: String) {
+    let mut guard = runtime().lock().unwrap();
+    guard.logs.push(line);
+    if guard.logs.len() > 200 {
+        let excess = guard.logs.len() - 200;
+        guard.logs.drain(0..excess);
+    }
+}
+
+pub fn mark_load_failure(state: &AppState, id: &str, message: &str) {
+    if runtime().lock().unwrap().status == "loading" { unload(state); }
+    let mut guard = runtime().lock().unwrap();
+    // An early validation error must not discard an already running model.
+    if guard.status == "ready" { return; }
+    guard.status = "error".into();
+    guard.id = id.to_string();
+    guard.name = id.to_string();
+    guard.error = message.into();
+}
+
+pub fn unload(state: &AppState) -> Value {
+    state.store.remove(crate::kinds::provider::PROVIDER, PROVIDER_ID);
+    state
+        .bus
+        .emit(json!({ "type": "record", "kind": "provider", "removed": PROVIDER_ID }));
+    let mut guard = runtime().lock().unwrap();
+    if guard.backend == "lmstudio" && !guard.model_key.is_empty() {
+        if let Some(lms) = lms_bin() {
+            let _ = std::process::Command::new(lms)
+                .args(["unload", &guard.model_key])
+                .output();
+        }
+    }
+    if let Some(child) = guard.child.as_mut() {
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            let _ = std::process::Command::new("kill")
+                .args(["-TERM", &format!("-{pid}")])
+                .status();
+        }
+        let _ = child.start_kill();
+    }
+    guard.child = None;
+    guard.status = "idle".into();
+    guard.id.clear();
+    guard.name.clear();
+    guard.engine.clear();
+    guard.backend.clear();
+    guard.model_key.clear();
+    json!({ "status": "idle" })
+}
+
+/// Hugging Face search, mapped to the shape the model explorer expects.
+pub async fn catalog_with_filters(
+    query: &str, limit: usize, format: &str, sort: &str,
+    max_params: Option<usize>, chat_only: bool,
+) -> Result<Vec<Value>, String> {
+    let sort = match sort {
+        "likes" => "likes",
+        "lastModified" => "lastModified",
+        _ => "downloads",
+    };
+    if format == "all" {
+        let limit = limit.clamp(1, 100);
+        let (gguf, mlx) = tokio::join!(
+            catalog_filtered(query, limit, "gguf", sort, max_params, chat_only),
+            catalog_filtered(query, limit, "mlx", sort, max_params, chat_only)
+        );
+        let mut items = gguf.unwrap_or_default();
+        items.extend(mlx.unwrap_or_default());
+        let mut seen = std::collections::HashSet::new();
+        items.retain(|item| {
+            item["id"].as_str().is_some_and(|id| seen.insert(id.to_string()))
+        });
+        items.sort_by(|a, b| {
+            let order = match sort {
+                "likes" => b["likes"].as_u64().unwrap_or(0)
+                    .cmp(&a["likes"].as_u64().unwrap_or(0)),
+                "lastModified" => b["updatedAt"].as_str().unwrap_or("")
+                    .cmp(a["updatedAt"].as_str().unwrap_or("")),
+                _ => b["downloads"].as_u64().unwrap_or(0)
+                    .cmp(&a["downloads"].as_u64().unwrap_or(0)),
+            };
+            order.then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+        });
+        items.truncate(limit);
+        return Ok(items);
+    }
+    catalog_filtered(query, limit, format, sort, max_params, chat_only).await
+}
+
+fn hf_catalog_url(
+    query: &str, limit: usize, format: &str, sort: &str,
+    max_params: Option<usize>, chat_only: bool,
+) -> Result<reqwest::Url, String> {
+    let mut url = reqwest::Url::parse("https://huggingface.co/api/models")
+        .map_err(|error| error.to_string())?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        if !query.trim().is_empty() {
+            pairs.append_pair("search", query.trim());
+        }
+        pairs.append_pair(
+            "filter",
+            match format {
+                "mlx" => "mlx",
+                "onnx" => "onnx",
+                _ => "gguf",
+            },
+        );
+        if format == "ggml" {
+            if query.trim().is_empty() {
+                pairs.append_pair("search", "whisper");
+            }
+            pairs.append_pair("pipeline_tag", "automatic-speech-recognition");
+        }
+        if format == "onnx" {
+            if query.trim().is_empty() {
+                pairs.append_pair("search", "piper");
+            }
+            pairs.append_pair("pipeline_tag", "text-to-speech");
+        }
+        pairs.append_pair("sort", sort);
+        pairs.append_pair("direction", "-1");
+        pairs.append_pair("limit", &limit.clamp(1, 100).to_string());
+        if let Some(max) = max_params.filter(|n| [1, 2, 3, 4, 8].contains(n)) {
+            pairs.append_pair("num_parameters", &format!("max:{max}B"));
+        }
+        if chat_only {
+            pairs.append_pair("pipeline_tag", "text-generation");
+        }
+    }
+    Ok(url)
+}
+
+async fn catalog_filtered(
+    query: &str, limit: usize, format: &str, sort: &str,
+    max_params: Option<usize>, chat_only: bool,
+) -> Result<Vec<Value>, String> {
+    let url = hf_catalog_url(query, limit, format, sort, max_params, chat_only)?;
+    let response = reqwest::Client::new()
+        .get(url)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("Hugging Face HTTP {}", response.status()));
+    }
+    let items: Vec<Value> = response.json().await.map_err(|error| error.to_string())?;
+    Ok(items
+        .into_iter()
+        .map(|item| {
+            let id = item.get("id").and_then(|value| value.as_str()).unwrap_or("");
+            json!({
+                "id": id,
+                "author": id.split('/').next().unwrap_or(""),
+                "name": id.split('/').nth(1).unwrap_or(id),
+                "library": item.get("library_name").and_then(|value| value.as_str()).unwrap_or("gguf"),
+                "downloads": item.get("downloads").and_then(|value| value.as_u64()).unwrap_or(0),
+                "likes": item.get("likes").and_then(|value| value.as_u64()).unwrap_or(0),
+                "gated": item.get("gated").and_then(|value| value.as_bool()).unwrap_or(false),
+                "updatedAt": item.get("lastModified"),
+                "description": "",
+                "task": item.get("pipeline_tag").and_then(|value| value.as_str()).unwrap_or(""),
+                "tags": item.get("tags").cloned().unwrap_or_else(|| json!([])),
+            })
+        })
+        .collect())
+}
+
+pub async fn details(repo: &str) -> Result<Value, String> {
+    let repo = safe_repo(repo)?;
+    // Card metadata and model configuration are opt-in fields on the Hub API.
+    // Without these flags the UI still receives empty license/architecture.
+    let url = format!("https://huggingface.co/api/models/{repo}?blobs=true&cardData=true&config=true");
+    let response = reqwest::Client::new()
+        .get(&url)
+        .timeout(Duration::from_secs(25))
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("Hugging Face HTTP {}", response.status()));
+    }
+    let value: Value = response.json().await.map_err(|error| error.to_string())?;
+    let siblings = value
+        .get("siblings")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut options = gguf_download_options(&siblings);
+    options.sort_by(|a, b| {
+        a.get("bytes")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0)
+            .cmp(&b.get("bytes").and_then(|value| value.as_u64()).unwrap_or(0))
+    });
+    if let Some(mlx) = mlx_download_files(&siblings) {
+        options.push(mlx);
+    }
+    // Model card metadata belongs to the detail view. A missing README must
+    // never make a downloadable model look broken.
+    let readme = match reqwest::Client::new()
+        .get(format!("https://huggingface.co/{repo}/raw/main/README.md"))
+        .timeout(Duration::from_secs(5))
+        .send().await
+    {
+        Ok(response) if response.status().is_success()
+            && response.content_length().unwrap_or(0) <= 1_048_576 => {
+            response.bytes().await.ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes[..bytes.len().min(64_000)]).into_owned())
+                .unwrap_or_default()
+        }
+        _ => String::new(),
+    };
+    let author = repo.split('/').next().unwrap_or("");
+    Ok(json!({
+        "id": repo,
+        "author": author,
+        "name": repo.split('/').nth(1).unwrap_or(&repo),
+        "library": value.get("library_name").and_then(|v| v.as_str()).unwrap_or("gguf"),
+        "downloads": value.get("downloads").and_then(|v| v.as_u64()).unwrap_or(0),
+        "likes": value.get("likes").and_then(|v| v.as_u64()).unwrap_or(0),
+        "gated": value.get("gated").and_then(|v| v.as_bool()).unwrap_or(false),
+        "updatedAt": value.get("lastModified"),
+        "description": value["cardData"]["description"].as_str().unwrap_or(""),
+        "task": value.get("pipeline_tag").and_then(|v| v.as_str()).unwrap_or(""),
+        "tags": value.get("tags").cloned().unwrap_or_else(|| json!([])),
+        "revision": value.get("sha").and_then(|v| v.as_str()).unwrap_or("main"),
+        "license": value["cardData"]["license"].as_str().unwrap_or(""),
+        "architecture": value["config"]["model_type"].as_str()
+            .or_else(|| value["config"]["architectures"][0].as_str()).unwrap_or(""),
+        "options": options,
+        "readme": readme,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn llama_context_observation_uses_the_loaded_slot_not_the_training_maximum() {
+        // llama-server GET /props; /v1/models meta.n_ctx_train is not a loaded window.
+        let props = json!({"default_generation_settings":{"n_ctx":262144},"total_slots":1});
+        assert_eq!(llama_loaded_context(&props), Some(262144));
+        assert_eq!(llama_loaded_context(&json!({"meta":{"n_ctx_train":262144}})), None);
+        assert_eq!(llama_loaded_context(&json!({"default_generation_settings":{"n_ctx":0}})), None);
+    }
+
+    #[test]
+    fn lmstudio_observes_the_matching_loaded_instance_not_its_model_maximum() {
+        // LM Studio GET /api/v1/models separates architectural and loaded limits.
+        let models = json!({"models":[
+            {"key":"other","max_context_length":1048576,
+             "loaded_instances":[{"id":"other","config":{"context_length":65536}}]},
+            {"key":"selected","max_context_length":262144,"loaded_instances":[
+                {"id":"another-instance","config":{"context_length":131072}},
+                {"id":"dominion-selected","config":{"context_length":32768}}]}
+        ]});
+        assert_eq!(lmstudio_loaded_context(&models, "dominion-selected"), Some(32768));
+        assert_eq!(lmstudio_loaded_context(&models, "not-loaded"), None);
+        assert_eq!(lmstudio_loaded_context(&json!({"models":[{"id":"dominion-selected","max_context_length":262144}]}), "dominion-selected"), None);
+    }
+
+    #[test]
+    fn automatic_lmstudio_loading_leaves_the_existing_default_unspecified() {
+        let automatic = lmstudio_load_arguments("model", "instance", None);
+        assert!(!automatic.iter().any(|argument| argument == "--context-length"));
+        let automatic_zero = lmstudio_load_arguments("model", "instance", Some(0));
+        assert!(!automatic_zero.iter().any(|argument| argument == "--context-length"));
+        let explicit = lmstudio_load_arguments("model", "instance", Some(262144));
+        let at = explicit.iter().position(|argument| argument == "--context-length").unwrap();
+        assert_eq!(explicit[at + 1], "262144");
+    }
+
+    #[test]
+    fn automatic_and_owner_requested_context_have_distinct_provenance() {
+        let mut automatic = json!({"model":"selected"});
+        record_runtime_context(&mut automatic, None, Some(262144), "llama.cpp /props").unwrap();
+        assert!(automatic.get("contextTokens").is_none());
+        assert_eq!(automatic["observedModelCapabilities"]["selected"]["contextTokens"], 262144);
+        assert_eq!(automatic["runtimeContext"]["loadedTokens"], 262144);
+        let mut unknown = json!({"model":"mlx"});
+        record_runtime_context(&mut unknown, None, None, "unknown").unwrap();
+        assert!(unknown.get("contextTokens").is_none());
+        assert!(unknown.get("observedModelCapabilities").is_none());
+        assert_eq!(unknown["runtimeContext"]["loadedTokens"], Value::Null);
+        let mut explicit = json!({"model":"selected"});
+        record_runtime_context(&mut explicit, Some(4096), Some(32768), "lmstudio /api/v1/models").unwrap();
+        assert_eq!(explicit["contextTokens"], 4096);
+        assert_eq!(explicit["runtimeContext"]["requestedTokens"], 4096);
+        assert_eq!(explicit["runtimeContext"]["loadedTokens"], 32768);
+        assert!(record_runtime_context(&mut explicit, Some(262144), Some(32768), "lmstudio /api/v1/models").is_err());
+        let mut scoped = json!({"model":"selected", "modelCapabilities":{"selected":{"contextTokens":262144}}});
+        assert!(record_runtime_context(&mut scoped, None, Some(32768), "lmstudio /api/v1/models").is_err());
+    }
+
+    #[test]
+    fn native_reload_preserves_legacy_caps_until_automatic_is_explicitly_requested() {
+        let previous = json!({"contextTokens":16384, "contextWindow":32768, "maxOutputTokens":2048,
+            "modelCapabilities":{"selected":{"contextTokens":8192}}});
+        let mut next = json!({"model":"selected"});
+        preserve_context_declarations(&mut next, Some(&previous), None);
+        assert_eq!(next["contextTokens"], 16384);
+        assert_eq!(next["contextWindow"], 32768);
+        assert_eq!(next["maxOutputTokens"], 2048);
+        record_runtime_context(&mut next, None, Some(262144), "llama.cpp /props").unwrap();
+        assert_eq!(next["runtimeContext"]["declaredTokens"], 8192);
+        assert_eq!(next["runtimeContext"]["loadedTokens"], 262144);
+        let mut automatic = json!({"model":"selected"});
+        preserve_context_declarations(&mut automatic, Some(&previous), Some(0));
+        record_runtime_context(&mut automatic, Some(0), Some(262144), "llama.cpp /props").unwrap();
+        assert!(automatic.get("contextTokens").is_none());
+        assert!(automatic.get("contextWindow").is_none());
+        assert_eq!(automatic["maxOutputTokens"], 2048);
+        assert_eq!(automatic["modelCapabilities"], previous["modelCapabilities"]);
+        assert_eq!(previous["contextTokens"], 16384);
+    }
+    use crate::config::Config;
+    use crate::db::Store;
+    use crate::vault::Vault;
+
+    fn temp_state() -> (AppState, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("dominion-models-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = Config {
+            port: 0,
+            data_dir: dir.clone(),
+            web_dir: dir.join("web"),
+            workspace: dir.clone(),
+        };
+        let store = Store::open(&config.db_path()).unwrap();
+        let vault = Vault::open(&config.key_path());
+        (AppState::new(config, store, vault), dir)
+    }
+
+    #[test]
+    fn file_sha256_matches_known_digest() {
+        let dir = std::env::temp_dir().join(format!("dominion-sha-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("abc.txt");
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(
+            file_sha256(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mlx_runtime_is_detected_only_with_a_ready_marker() {
+        let (state, dir) = temp_state();
+        let runtime = dir.join("mlx-runtime");
+        let python = runtime.join(if cfg!(windows) {
+            "Scripts/python.exe"
+        } else {
+            "bin/python"
+        });
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(&python, b"#!/bin/sh\n").unwrap();
+        assert!(mlx_runtime_python(&state).is_none());
+        std::fs::write(runtime.join(".ready"), b"0.32.2").unwrap();
+        assert_eq!(mlx_runtime_python(&state), Some(python));
+        assert!(!mlx_installable(&state));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn managed_model_dir_rejects_traversal_and_escapes() {
+        let dir = std::env::temp_dir().join(format!("dominion-model-dir-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("models");
+        std::fs::create_dir_all(root.join("owner/repo")).unwrap();
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        assert!(managed_model_dir(&root, "owner/repo").is_some());
+        assert!(managed_model_dir(&root, "../outside").is_none());
+        assert!(managed_model_dir(&root, "owner/../../outside").is_none());
+        assert!(managed_model_dir(&root, "").is_none());
+        assert!(managed_model_dir(&root, ".").is_none());
+        #[cfg(unix)]
+        {
+            let link = root.join("escape");
+            std::os::unix::fs::symlink(dir.join("outside"), &link).unwrap();
+            assert!(managed_model_dir(&root, "escape").is_none());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_state_tracks_progress_and_activity() {
+        set_install(install_progress(
+            "downloading",
+            "release",
+            "asset.zip",
+            10,
+            100,
+            "asset.zip",
+        ));
+        let snapshot = install_snapshot();
+        assert_eq!(snapshot["status"], "downloading");
+        assert_eq!(snapshot["downloaded"], 10);
+        assert_eq!(snapshot["total"], 100);
+        assert!(install_active());
+        set_install(install_progress(
+            "installed",
+            "release",
+            "asset.zip",
+            100,
+            100,
+            "llama-server",
+        ));
+        assert!(!install_active());
+        assert_eq!(install_snapshot()["status"], "installed");
+        set_install(Value::Null);
+    }
+
+    #[test]
+    fn lists_only_gguf_files() {
+        let (state, dir) = temp_state();
+        let models = models_dir(&state);
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::write(models.join("tiny.gguf"), b"x").unwrap();
+        std::fs::write(models.join("notes.txt"), b"x").unwrap();
+        let items = installed(&state)
+            .into_iter()
+            .filter(|item| !matches!(item["source"].as_str(), Some("lmstudio" | "mlx-download")))
+            .collect::<Vec<_>>();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], "tiny.gguf");
+        assert_eq!(items[0]["format"], "gguf");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn imports_a_local_gguf() {
+        let (state, dir) = temp_state();
+        let source = dir.join("source.gguf");
+        std::fs::write(&source, b"model").unwrap();
+        let item = import_local(&state, &source.to_string_lossy()).expect("import");
+        assert_eq!(item["id"], "source.gguf");
+        assert!(models_dir(&state).join("source.gguf").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rejects_non_gguf_import() {
+        let (state, dir) = temp_state();
+        let source = dir.join("model.bin");
+        std::fs::write(&source, b"x").unwrap();
+        assert!(import_local(&state, &source.to_string_lossy()).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rejects_repo_traversal_and_scopes_download_targets() {
+        assert!(safe_repo("../etc").is_err());
+        assert!(safe_repo("owner/../model").is_err());
+        assert!(safe_repo("owner/model").is_ok());
+        let (state, dir) = temp_state();
+        assert_eq!(
+            target_root(&state, "gguf", "owner/model"),
+            models_dir(&state).join("owner--model")
+        );
+        assert_eq!(
+            target_root(&state, "mlx", "owner/model"),
+            mlx_models_root(&state).join("owner/model")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hf_catalog_filters_are_server_side_and_preserve_sorting() {
+        let url = hf_catalog_url("Qwen", 80, "gguf", "likes", Some(4), true).unwrap();
+        let values = url.query_pairs().into_owned().collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(values.get("search").map(String::as_str), Some("Qwen"));
+        assert_eq!(values.get("sort").map(String::as_str), Some("likes"));
+        assert_eq!(values.get("filter").map(String::as_str), Some("gguf"));
+        assert_eq!(values.get("num_parameters").map(String::as_str), Some("max:4B"));
+        assert_eq!(values.get("pipeline_tag").map(String::as_str), Some("text-generation"));
+        let without = hf_catalog_url("", 3, "mlx", "downloads", None, false).unwrap();
+        assert!(!without.as_str().contains("num_parameters"));
+        assert!(!without.as_str().contains("pipeline_tag"));
+    }
+
+    #[test]
+    fn split_gguf_is_one_complete_download_and_never_a_partial_model() {
+        let siblings = vec![
+            json!({"rfilename":"Q4/model-00002-of-00003.gguf","size":20}),
+            json!({"rfilename":"Q4/model-00001-of-00003.gguf","size":10}),
+            json!({"rfilename":"Q4/model-00003-of-00003.gguf","size":30}),
+            json!({"rfilename":"simple-Q8_0.gguf","size":60}),
+            json!({"rfilename":"broken-00001-of-00002.gguf","size":99}),
+        ];
+        let options = gguf_download_options(&siblings);
+        assert_eq!(options.len(), 2, "{options:?}");
+        let split = options.iter().find(|o| o["shards"] == 3).unwrap();
+        assert_eq!(split["bytes"], 60);
+        assert_eq!(split["files"], json!([
+            "Q4/model-00001-of-00003.gguf",
+            "Q4/model-00002-of-00003.gguf",
+            "Q4/model-00003-of-00003.gguf"
+        ]));
+        assert_eq!(validated_gguf_files(split["id"].as_str().unwrap(),
+            split["files"].as_array().unwrap().iter().map(|v|v.as_str().unwrap().to_string()).collect()).unwrap().len(), 3);
+        assert!(validated_gguf_files("Q4/model-00001-of-00003.gguf", vec![]).is_err());
+        assert!(validated_gguf_files("Q4/model-00002-of-00003.gguf",
+            vec!["Q4/model-00002-of-00003.gguf".into()]).is_err());
+        assert!(validated_gguf_files("simple-Q8_0.gguf",
+            vec!["simple-Q8_0.gguf".into(),"another.gguf".into()]).is_err());
+    }
+
+    #[test]
+    fn removing_split_gguf_cleans_up_every_shard() {
+        let (state, dir) = temp_state();
+        let model_dir = models_dir(&state).join("split");
+        std::fs::create_dir_all(&model_dir).unwrap();
+        for part in 1..=3 {
+            std::fs::write(model_dir.join(format!("model-{part:05}-of-00003.gguf")), b"x").unwrap();
+        }
+        assert_eq!(installed(&state).iter().filter(|m| m["format"] == "gguf").count(), 1);
+        remove_installed(&state, "split/model-00001-of-00003.gguf").unwrap();
+        assert!(std::fs::read_dir(&model_dir).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn split_gguf_appears_only_when_all_shards_exist() {
+        let (state, dir) = temp_state();
+        let model_dir = models_dir(&state).join("split");
+        std::fs::create_dir_all(&model_dir).unwrap();
+        std::fs::write(model_dir.join("model-00001-of-00003.gguf"), b"a").unwrap();
+        assert!(!installed(&state).iter().any(|m| m["id"] == "split/model-00001-of-00003.gguf"));
+        std::fs::write(model_dir.join("model-00002-of-00003.gguf"), b"bb").unwrap();
+        std::fs::write(model_dir.join("model-00003-of-00003.gguf"), b"ccc").unwrap();
+        let models = installed(&state).into_iter().filter(|m| m["format"] == "gguf").collect::<Vec<_>>();
+        assert_eq!(models.len(), 1, "{models:?}");
+        assert_eq!(models[0]["id"], "split/model-00001-of-00003.gguf");
+        assert_eq!(models[0]["bytes"], 6);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn split_gguf_import_copies_all_parts_and_rejects_incomplete_sets() {
+        let (state, dir) = temp_state();
+        let source_dir = dir.join("external");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        let first = source_dir.join("model-00001-of-00003.gguf");
+        std::fs::write(&first, b"a").unwrap();
+        assert!(import_local(&state, &first.to_string_lossy()).is_err());
+        assert!(!models_dir(&state).join("model-00001-of-00003.gguf").exists());
+        for i in 2..=3 {
+            std::fs::write(source_dir.join(format!("model-{i:05}-of-00003.gguf")), b"bb").unwrap();
+        }
+        let imported = import_local(&state, &first.to_string_lossy()).unwrap();
+        assert_eq!(imported["id"], "model-00001-of-00003.gguf");
+        assert_eq!(imported["bytes"], 5);
+        for i in 1..=3 {
+            assert!(models_dir(&state).join(format!("model-{i:05}-of-00003.gguf")).exists());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn external_split_gguf_registration_needs_every_part() {
+        let (state, dir) = temp_state();
+        let first = dir.join("model-00001-of-00002.gguf");
+        let second = dir.join("model-00002-of-00002.gguf");
+        std::fs::write(&first, b"aaa").unwrap();
+        assert!(register_local(&state, &first.to_string_lossy()).is_err());
+        std::fs::write(&second, b"bbbb").unwrap();
+        let model = register_local(&state, &first.to_string_lossy()).unwrap();
+        assert_eq!(model["shards"], 2);
+        assert_eq!(model["bytes"], 7);
+        assert!(register_local(&state, &second.to_string_lossy()).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn replacing_a_downloaded_model_keeps_the_new_bytes() {
+        let (state, dir) = temp_state();
+        let target = models_dir(&state).join("old.gguf");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"old").unwrap();
+        let partial = partial_download_path(&target, &"a".repeat(40));
+        std::fs::write(&partial, b"new").unwrap();
+        promote_download_file(&partial, &target).expect("promote");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert!(!partial.exists());
+        assert!(!target.with_extension("gguf.dominion-previous").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_promotion_does_not_delete_existing_model() {
+        let (state, dir) = temp_state();
+        let target = models_dir(&state).join("old.gguf");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"old").unwrap();
+        let partial = partial_download_path(&target, &"b".repeat(40));
+        assert!(promote_download_file(&partial, &target).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn different_snapshot_downloads_never_share_partial_bytes() {
+        let target = PathBuf::from("/tmp/weights.gguf");
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let first = partial_download_path(&target, &a);
+        let second = partial_download_path(&target, &b);
+        assert_ne!(first, second);
+        assert_eq!(first, PathBuf::from(format!("/tmp/weights.gguf.part.{a}")));
+        assert_eq!(partial_download_path(&target, "main"), PathBuf::from("/tmp/weights.gguf.part"));
+    }
+
+    #[test]
+    fn competing_model_revisions_cannot_share_one_partial_file() {
+        let (state, dir) = temp_state();
+        let previous = "a".repeat(40);
+        let requested = "b".repeat(40);
+        state.store.put(MODEL_KIND, &json!({
+            "repo": "owner/model", "optionId": "model.gguf",
+            "revision": previous, "status": "paused"
+        }));
+        let error = start_download_at_revision(
+            state.clone(), "owner/model".into(), "model.gguf".into(),
+            "gguf".into(), Vec::new(), Some(&requested)
+        ).unwrap_err();
+        assert!(error.contains("다른 버전"), "{error}");
+        assert!(start_download_at_revision(
+            state, "owner/model".into(), "model.gguf".into(),
+            "gguf".into(), Vec::new(), Some("bad/revision")
+        ).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn duplicate_download_is_idempotent_but_different_manifest_cannot_skip_shards() {
+        let (state,dir)=temp_state();
+        let root=target_root(&state,"gguf","owner/model");
+        let old=state.store.put(MODEL_KIND,&json!({
+            "repo":"owner/model","optionId":"model.gguf","revision":"main",
+            "format":"gguf","status":"paused","targetDir":root.to_string_lossy(),
+            "files":[{"path":"model.gguf"}]
+        })).unwrap();
+        let same=start_download_at_revision(state.clone(),"owner/model".into(),
+            "model.gguf".into(),"gguf".into(),Vec::new(),None).unwrap();
+        assert_eq!(old["id"],same["id"]);
+        assert_eq!(state.store.all(MODEL_KIND).len(),1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_mlx_selections_must_not_write_the_same_snapshot_files() {
+        let (state,dir)=temp_state();
+        let root=target_root(&state,"mlx","owner/model");
+        state.store.put(MODEL_KIND,&json!({
+            "repo":"owner/model","optionId":"all-shards","revision":"a".repeat(40),
+            "format":"mlx","status":"paused","targetDir":root.to_string_lossy(),
+            "files":[{"path":"config.json"},{"path":"model.safetensors"}]
+        })).unwrap();
+        let err=start_download_at_revision(state.clone(),"owner/model".into(),
+            "another-selection".into(),"mlx".into(),
+            vec!["config.json".into(),"model.safetensors".into()],
+            Some(&"b".repeat(40))).unwrap_err();
+        assert!(err.contains("동일한 대상 파일"),"{err}");
+        assert_eq!(state.store.all(MODEL_KIND).len(),1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn resume_cannot_take_files_owned_by_another_active_download() {
+        let (state,root)=temp_state();
+        let target=target_root(&state,"mlx","owner/model");
+        let old=state.store.put(MODEL_KIND,&json!({
+            "repo":"owner/model","optionId":"old-selection","status":"cancelled",
+            "format":"mlx","targetDir":target.to_string_lossy(),
+            "files":[{"path":"config.json"},{"path":"model.safetensors"}]
+        })).unwrap();
+        let conflict=state.store.put(MODEL_KIND,&json!({
+            "repo":"owner/model","optionId":"active-selection","status":"paused",
+            "format":"mlx","targetDir":target.to_string_lossy(),
+            "files":[{"path":"model.safetensors"}]
+        })).unwrap();
+        assert!(resume_job(&state,old["id"].as_str().unwrap()).is_none());
+        assert_eq!(state.store.get(MODEL_KIND,old["id"].as_str().unwrap()).unwrap()["status"],"cancelled");
+        assert_eq!(state.store.get(MODEL_KIND,conflict["id"].as_str().unwrap()).unwrap()["status"],"paused");
+        let _=std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn hugging_face_snapshot_requires_an_immutable_commit_hash() {
+        assert!(valid_hf_revision("0123456789abcdef0123456789abcdef01234567"));
+        assert!(!valid_hf_revision("main"));
+        assert!(!valid_hf_revision("../main"));
+        assert!(!valid_hf_revision("0123456789abcdef0123456789abcdef0123456/"));
+        assert!(!valid_hf_revision("0123456789abcdef0123456789abcdef0123456z"));
+    }
+
+    #[test]
+    fn voice_engine_probe_rejects_missing_and_non_executable_files() {
+        let dir=std::env::temp_dir().join(format!("dominion-voice-probe-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin=dir.join("whisper-cli");
+        assert!(!runnable_voice_binary(&bin));
+        std::fs::write(&bin,b"stub").unwrap();
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin,std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(!runnable_voice_binary(&bin));
+            std::fs::set_permissions(&bin,std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(runnable_voice_binary(&bin));
+        }
+        #[cfg(not(unix))]
+        assert!(runnable_voice_binary(&bin));
+        let _=std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resumable_download_rejects_misaligned_content_range() {
+        assert!(content_range_starts_at(Some("bytes 1024-2047/4096"), 1024));
+        assert!(content_range_starts_at(Some("bytes 1024-2047/*"), 1024));
+        assert!(!content_range_starts_at(Some("bytes 0-1023/4096"), 1024));
+        assert!(!content_range_starts_at(Some("bytes 1024-2047/2047"), 1024));
+        assert!(!content_range_starts_at(Some("bytes 1024-1023/4096"), 1024));
+        assert!(!content_range_starts_at(None, 1024));
+    }
+
+    #[test]
+    fn mlx_option_requires_config_and_keeps_safetensors() {
+        let siblings = vec![
+            json!({"rfilename":"config.json","size":100}),
+            json!({"rfilename":"model.safetensors","size":1000}),
+            json!({"rfilename":"tokenizer.json","size":50}),
+            json!({"rfilename":"README.md","size":10}),
+            json!({"rfilename":"original/model.safetensors","size":1000}),
+        ];
+        let option = mlx_download_files(&siblings).expect("mlx option");
+        assert_eq!(option["format"], "mlx");
+        let files = option["files"].as_array().unwrap();
+        assert!(files.iter().any(|file| file == "config.json"));
+        assert!(files.iter().any(|file| file == "model.safetensors"));
+        assert!(files.iter().any(|file| file == "tokenizer.json"));
+        assert!(!files.iter().any(|file| file == "README.md"));
+        assert!(!files.iter().any(|file| file == "original/model.safetensors"));
+        assert_eq!(option["shards"], 1);
+    }
+}

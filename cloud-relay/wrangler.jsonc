@@ -1,0 +1,36 @@
+{
+  "name": "dominion-cloud",
+  "main": "index.js",
+  "compatibility_date": "2026-11-18",
+  "account_id": "<CLOUDFLARE_ACCOUNT_ID>",
+  "workers_dev": true,
+  "vars": {
+    "EXTERNAL_FREE_ENABLED": "1",
+    "KEYLESS_FREE_ENABLED": "0",
+    "GROQ_FREE_ENABLED": "1",
+    "GROQ_VOICE_FREE_ENABLED": "1",
+    "LIVEKIT_SPEECH_FREE_CONFIRMED": "1",
+    "KILO_FREE_ENABLED": "1",
+    "OPENROUTER_FREE_ENABLED": "1",
+    "BLOCKRUN_FREE_ENABLED": "0",
+    "A4_GATEWAY_ONLY": "1",
+    "A4_GATEWAY_ACCOUNT_ID": "<CLOUDFLARE_ACCOUNT_ID>",
+    "A4_GATEWAY_ID": "dominion",
+    "LIVEKIT_URL": "wss://<YOUR_LIVEKIT_SUBDOMAIN>.livekit.cloud"
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "dominion-cloud",
+    "database_id": "<D1_DATABASE_ID>"
+  }],
+  "kv_namespaces": [{
+    "binding": "A4_ASSETS",
+    "id": "<KV_NAMESPACE_ID>"
+  }],
+  "browser": {"binding": "BROWSER"},
+  "triggers": {"crons": ["* * * * *"]},
+  // Retain the provisioned storage; no binding or executable device API exists.
+  "exports": {"AssistantSocket": {"type": "durable-object", "storage": "sqlite"}},
+  // Never erase remotely managed authentication/encryption secrets on deploy.
+  "unsafe": {"metadata": {"keep_bindings": ["secret_text", "secret_key"]}}
+}

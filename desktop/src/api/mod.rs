@@ -42,6 +42,7 @@ pub mod compat;
 pub mod mobile;
 pub mod engine_pair;
 pub mod engine_chat;
+pub mod local_runtimes;
 pub mod dev;
 pub mod gateways;
 pub mod models;
@@ -65,6 +66,7 @@ pub fn router(state: AppState) -> Router {
     let mut router = Router::new()
         // core
         .route("/api/health", get(system::health))
+        .route("/api/local-runtimes", get(local_runtimes::list_local_runtimes))
         .route("/api/benchmark/strategies", post(benchmark::seed_strategy))
         .route("/api/benchmark/experiments", post(benchmark::record_experiment))
         .route("/api/benchmark/policies", post(benchmark::register_policy))

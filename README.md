@@ -1,6 +1,6 @@
 # DOMINION App — PC(`desktop/`) + 모바일(`client/`) 한 세트
 
-DOMINION의 **출시·검증용 한 세트 저장소**다. PC 본체(`desktop/`, Rust + Tauri, `branch1` v0.4.8 스냅샷)와 Android 앱(`client/`, Kotlin·Jetpack Compose), 그리고 둘을 잇는 서버 구성요소(`cloud-relay/`, `phone-bridge/`, `voice-agent/`)를 한 곳에 둔다. 비공개 연구 저장소(`dominion` `branch1` · `A-4`)와는 분리해 이 저장소에서만 검증·출시한다.
+DOMINION의 **출시·검증용 한 세트 저장소**다. PC 본체(`desktop/`, Rust + Tauri, v0.4.8)와 Android 앱(`client/`, Kotlin·Jetpack Compose), 그리고 둘을 잇는 서버 구성요소(`cloud-relay/`, `phone-bridge/`, `voice-agent/`)를 한 곳에 둔다.
 
 > 인프라 ID는 플레이스홀더로 치환됨 — 직접 배포 시 본인 Cloudflare/LiveKit 값 입력.
 
@@ -8,13 +8,13 @@ DOMINION의 **출시·검증용 한 세트 저장소**다. PC 본체(`desktop/`,
 
 | 폴더 | 제품 | 내용 | 시작 문서 |
 |---|---|---|---|
-| `desktop/` | PC (macOS·Windows) | Rust 엔진 + Tauri 데스크톱 + React 웹 UI. `branch1` `14bad81` v0.4.8 스냅샷(643개 파일) | [desktop/README.ko.md](desktop/README.ko.md) · [스냅샷 메모](desktop/SNAPSHOT.md) · [desktop/docs/DESKTOP.md](desktop/docs/DESKTOP.md) |
+| `desktop/` | PC (macOS·Windows) | Rust 엔진 + Tauri 데스크톱 + React 웹 UI. v0.4.8 (643개 파일) | [desktop/README.ko.md](desktop/README.ko.md) · [v0.4.8 기준 메모](desktop/SNAPSHOT.md) · [desktop/docs/DESKTOP.md](desktop/docs/DESKTOP.md) |
 | `client/` | Android (`com.dominion.mobile`) | Kotlin·Jetpack Compose 개인 비서·메신저 앱 (minSdk 32 / targetSdk 35) | [AGENTS.md](AGENTS.md) · [docs/HANDOFF.md](docs/HANDOFF.md) |
 | `cloud-relay/` | 서버 (Cloudflare Worker `dominion-cloud`) | 계정·추론 중계·기기 relay·푸시·음성 API (마이그레이션 0004–0015) | [cloud-relay/README.md](cloud-relay/README.md) |
 | `phone-bridge/` | 서버 (Python) | 전화·SIP 브리지 | [phone-bridge/README.md](phone-bridge/README.md) |
 | `voice-agent/` | 서버 (Python, LiveKit Agents) | 실시간 음성 에이전트 | [voice-agent/README.md](voice-agent/README.md) |
 
-`desktop/cloud/`는 `branch1` 시점의 같은 Worker 스냅샷(마이그레이션 0001–0002)이다. 루트 `cloud-relay/`가 최신이므로 **하나만 골라 배포**한다.
+`desktop/cloud/`는 구 Cloud Worker(마이그레이션 0001–0002)다. 루트 `cloud-relay/`(마이그레이션 0004–0015)가 최신이므로 **하나만 골라 배포**한다.
 
 ## 출시 계획 문서
 

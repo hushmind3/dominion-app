@@ -90,8 +90,11 @@ export function PairingPage(){
    setMessage(en?'A new pairing code was created. It can be used once within 5 minutes.':'새 연결 코드를 만들었습니다. 5분 안에 한 번만 사용할 수 있습니다.')
   }catch(e){
    setCode(null)
-   setError((e as Error).message==='serve_url_unavailable'
-    ? (en?'The Tailscale Serve address is not ready yet. Run `tailscale serve --bg 4317` on this PC first.':'집 PC 주소가 아직 준비되지 않았습니다. 이 PC에서 `tailscale serve --bg 4317`을 먼저 실행하세요.')
+   const reason=(e as Error).message
+   setError(reason==='serve_port_in_use'
+    ? (en?'Another Tailscale Serve service is already using port 443 on this PC, so the home-PC address could not be opened automatically.':'이 PC의 Tailscale Serve 443 포트를 다른 서비스가 사용 중이라 집 PC 주소를 자동으로 열지 못했습니다.')
+    : reason==='serve_url_unavailable'
+    ? (en?'Could not prepare the home-PC address. Make sure Tailscale is installed and signed in on this PC, then try again.':'집 PC 주소를 준비하지 못했습니다. 이 PC에 Tailscale이 설치되어 로그인되어 있는지 확인한 뒤 다시 시도하세요.')
     : (en?'Could not create a pairing code.':'연결 코드를 만들지 못했습니다.'))
   }finally{setBusy('')}
  }

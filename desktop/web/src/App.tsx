@@ -106,16 +106,6 @@ export default function App(){
  const [online,setOnline]=useState(false)
  const [running,setRunning]=useState(0)
  const [pending,setPending]=useState(0)
- const [engineBuild,setEngineBuild]=useState<{branch:string;commit:string}|null>(null)
- useEffect(()=>{
-  let live=true
-  const load=()=>{void get<{branch:string;commit:string}>('/api/health')
-   .then(info=>{if(live)setEngineBuild(info)}).catch(()=>{if(live)setEngineBuild(null)})}
-  load()
-  const focus=()=>{if(document.visibilityState==='visible')load()}
-  window.addEventListener('focus',focus)
-  return()=>{live=false;window.removeEventListener('focus',focus)}
- },[])
  const navigate=useCallback((target:PageId,sessionId?:string)=>{
   const next='#/'+target+(sessionId?'?session='+encodeURIComponent(sessionId):'')
   if(window.location.hash!==next)window.history.pushState(null,'',next)
@@ -225,7 +215,7 @@ export default function App(){
   {settingsOpen&&<DialogBackdrop onDismiss={closeSettings}><div role="dialog" aria-modal="true" aria-label="설정" tabIndex={-1} className="workspace-settings fixed inset-0 h-dvh w-full max-w-[1440px] overflow-hidden border-divider bg-canvas shadow-2xl md:relative md:inset-auto md:h-[calc(100dvh-40px)] md:rounded-2xl md:border">
    <WorkspaceSidebar settingsOnly page={page} open collapsed={false} online={online} running={running} pending={pending} onNavigate={navigate} onNewChat={()=>navigate('chat')} onClose={closeSettings} navOpen={settingsNav} onToggleNav={toggleSettingsNav}/>
    <div className={'workspace-settings-main ml-0 flex h-full min-w-0 flex-col '+(settingsNav?'md:ml-[216px]':'md:ml-14')}>
-    <SettingsHeader page={page} online={online} build={engineBuild} onClose={closeSettings}/>
+    <SettingsHeader page={page} online={online} onClose={closeSettings}/>
     <div className="workspace-settings-content min-h-0 flex-1 overflow-y-auto pt-14 md:pt-0" data-page={page}>
      <PageLoadBoundary key={page}><Suspense fallback={<div role="status" className="p-8 text-sm text-muted">화면 불러오는 중…</div>}>
       {page==='home'&&<HomePage navigate={navigate} pendingApprovals={pending}/>} 

@@ -20,6 +20,8 @@
 - **엔진 API(PC)**: 공개 리스너(`127.0.0.1:4317`)에 `/api/health`(베어러 선택 검증) · `POST /api/pair/start` · `GET /api/pair/status` · `POST /api/pair/revoke` · `POST /v1/chat/completions`를 추가했습니다. 별도 관리 리스너(`127.0.0.1:4318`, `DOMINION_ADMIN_PORT`로 변경 가능, Serve 비노출)에 `/api/pair/code` · `/api/engine/devices/token` · `/api/pair/pending` · `/api/pair/approve` · `/api/engine/devices` · `/api/engine/devices/{device_id}/revoke`를 추가했습니다.
 - **보안**: 페어링 코드·폴 토큰·기기 토큰은 SHA-256 해시로만 저장하며 평문 기기 토큰은 승인 직후 첫 상태 응답 1회에만 전달됩니다. QR에는 `pair_` 코드만 들어갑니다. 공개 리스너에는 관리 라우트가 등록되지 않아 Serve 경로로 호출하면 404입니다.
 - **PC 휴대폰 연결 화면(desktop web)**: 사이드바 `휴대폰 연결`에서 새 연결 코드/QR 생성, 승인 대기 목록 승인·거부, 연결된 기기 목록·연결 해제, 고급용 수동 기기 토큰 1회 발급을 처리합니다(관리 리스너 `127.0.0.1:4318` 호출, QR은 `qrcode` 패키지로 로컬 렌더링).
+- **소비자용으로 단순화**: 설정 사이드바 기본 항목을 대화·휴대폰 연결·설정으로 줄이고, 대시보드·모델·에이전트·연결·메모리·실행 기록은 `고급 도구 보기` 접힘 안으로 이동했습니다. 설정 헤더의 브랜치·커밋 배지도 제거했습니다.
+- **Serve 자동 준비**: `새 연결 코드 만들기` 시 443 포트가 비어 있으면 PC가 `tailscale serve --bg <포트>`를 자동 실행해 `.ts.net` 주소를 준비합니다. 443에 다른 서비스가 이미 연결된 경우 덮어쓰지 않고 안내합니다(기존 Serve/Funnel 설정 보존, Funnel은 사용하지 않음).
 - **라이선스**: 저장소 루트에 MIT `LICENSE`를 추가했습니다.
 
 ## Android 전송 보안 결정 (TAILSCALE-PLAN Step 3)
@@ -55,6 +57,8 @@
 | Android emulator instrumentation (`scripts/android-emulator-check.sh`, AVD Android 15 arm64) | 통과 (11 tests, `.app` 진입 화면 `EngineConnectScreen` 캡처 확인) |
 | 실제 Tailscale Serve(`https://gim-yeonsuui-macbookpro-2.tail931e92.ts.net`) 경유 E2E: health 최소/베어러, 공개 `/api/pair/approve` 404, QR start→pending→approve→토큰 1회→410, Bearer 채팅 200(mock provider), revoke→401 revoked | 통과 (테스트 후 Serve 443 설정 원복, 기존 11434/9119 유지) |
 | PC 휴대폰 연결 화면 브라우저 E2E(코드 생성·QR 표시·승인·연결 해제·수동 토큰 발급) | 통과 |
+| Serve 자동 준비 실기기 검증(빈 443 + 엔진 4319, `DOMINION_SERVE_URL` 없이 `/api/pair/code` 호출) | 통과: 443→4319 자동 등록·실제 HTTPS health 200, 기존 11434/9119 유지, 테스트 후 443 원복 |
+| 소비자 UI 브라우저 검증(고급 도구 기본 숨김·토글 공개·휴대폰 연결 화면 이동) | 통과 |
 | macOS 설치 파일 로컬 빌드 | 통과: `desktop/src-tauri/target/release/bundle/dmg/DOMINION_1.0.0_arm64.dmg` (서명 없음, arm64) |
 | GitHub Actions Android CI (`android.yml` build + emulator 잡, commit `0f3f6b9` run 52562114261) | 두 잡 모두 성공 (7m29s) |
 | Windows 설치 파일 (Desktop release 워크플로 run 52561798714) | 성공: `DOMINION_1.0.0_x64-setup.exe`, `DOMINION_1.0.0_x64_ko-KR.msi`/`en-US.msi` (서명 없음) |

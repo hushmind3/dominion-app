@@ -511,6 +511,108 @@ fn origin_from_serve_status(status: &Value, port: u16) -> Option<String> {
     None
 }
 
+/// True when port 443 on this node is already owned by something other than
+/// this engine's loopback listener. Consumer pairing must never clobber an
+/// unrelated Tailscale Serve/Funnel-style configuration automatically.
+fn serve_port_443_foreign(status: &Value, port: u16) -> bool {
+    let expected_loopback = format!("http://127.0.0.1:{port}");
+    let expected_localhost = format!("http://localhost:{port}");
+    if let Some(web) = status.get("Web").and_then(Value::as_object) {
+        for (host_port, entry) in web {
+            if !host_port.ends_with(":443") {
+                continue;
+            }
+            let root_proxy = entry
+                .get("Handlers")
+                .and_then(Value::as_object)
+                .and_then(|handlers| handlers.get("/"))
+                .and_then(|root| root.get("Proxy"))
+                .and_then(Value::as_str)
+                .map(|proxy| proxy.trim_end_matches('/').to_string());
+            match root_proxy {
+                Some(proxy) if proxy == expected_loopback || proxy == expected_localhost => {}
+                _ => return true,
+            }
+        }
+    }
+    let has_tcp_443 = status
+        .get("TCP")
+        .and_then(Value::as_object)
+        .is_some_and(|tcp| tcp.contains_key("443"));
+    if has_tcp_443 && origin_from_serve_status(status, port).is_none() {
+        return true;
+    }
+    false
+}
+
+async fn tailscale_json(args: &[&str]) -> Option<Value> {
+    for binary in ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"] {
+        let output = tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::process::Command::new(binary).args(args).output(),
+        )
+        .await;
+        let Ok(Ok(output)) = output else { continue };
+        if !output.status.success() {
+            continue;
+        }
+        if let Ok(value) = serde_json::from_slice::<Value>(&output.stdout) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+async fn run_tailscale(args: &[&str]) -> bool {
+    for binary in ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"] {
+        let output = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::process::Command::new(binary).args(args).output(),
+        )
+        .await;
+        if let Ok(Ok(output)) = output {
+            if output.status.success() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Resolves the public Serve URL, enabling `tailscale serve --bg <port>` on
+/// demand for consumer users when port 443 is free. Never overrides another
+/// service already using 443 and never uses Tailscale Funnel.
+async fn ensure_serve_origin(state: &AppState) -> Result<String, String> {
+    if let Ok(origin) = resolve_serve_origin(state).await {
+        return Ok(origin);
+    }
+    #[cfg(test)]
+    {
+        Err("serve_url_unavailable".into())
+    }
+    #[cfg(not(test))]
+    {
+        let port = state.config.port;
+        let Some(status) = tailscale_json(&["serve", "status", "--json"]).await else {
+            return Err("serve_url_unavailable".into());
+        };
+        if origin_from_serve_status(&status, port).is_none() && serve_port_443_foreign(&status, port) {
+            return Err("serve_port_in_use".into());
+        }
+        let port_text = port.to_string();
+        if !run_tailscale(&["serve", "--bg", &port_text]).await {
+            return Err("serve_url_unavailable".into());
+        }
+        for _ in 0..10 {
+            if let Ok(origin) = resolve_serve_origin(state).await {
+                return Ok(origin);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        Err("serve_url_unavailable".into())
+    }
+}
+
 /// Validates a Tailscale Serve HTTPS origin (`https://*.ts.net`, no port).
 pub fn validate_serve_origin(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
@@ -556,9 +658,9 @@ pub async fn admin_pair_code(State(state): State<AppState>, Json(_body): Json<Va
     if pairing_disabled() {
         return error_json(StatusCode::FORBIDDEN, "pairing_disabled");
     }
-    let origin = match resolve_serve_origin(&state).await {
+    let origin = match ensure_serve_origin(&state).await {
         Ok(origin) => origin,
-        Err(_) => return error_json(StatusCode::SERVICE_UNAVAILABLE, "serve_url_unavailable"),
+        Err(code) => return error_json(StatusCode::SERVICE_UNAVAILABLE, &code),
     };
     let code = random_token(PAIR_TOKEN_PREFIX);
     let exp = now_secs() + PAIR_CODE_TTL_SECONDS;
@@ -1337,6 +1439,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), 403);
+    }
+
+    #[test]
+    fn automatic_serve_enable_never_clobbers_foreign_port_443() {
+        let ours = json!({
+            "Web": {"house-pc.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:4317"}}}}
+        });
+        assert!(!serve_port_443_foreign(&ours, 4317));
+        assert!(serve_port_443_foreign(&ours, 4319));
+        let other = json!({
+            "Web": {"house-pc.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:11434"}}}}
+        });
+        assert!(serve_port_443_foreign(&other, 4317));
+        let text_root = json!({
+            "Web": {"house-pc.tail1234.ts.net:443": {"Handlers": {"/": {"Text": "hello"}}}}
+        });
+        assert!(serve_port_443_foreign(&text_root, 4317));
+        let tcp_only = json!({"TCP": {"443": {"TCPForward": "127.0.0.1:8443"}}});
+        assert!(serve_port_443_foreign(&tcp_only, 4317));
+        let existing_other_port = json!({
+            "TCP": {"11434": {"HTTPS": true}},
+            "Web": {"house-pc.tail1234.ts.net:11434": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:11434"}}}}
+        });
+        assert!(!serve_port_443_foreign(&existing_other_port, 4317));
     }
 
     #[test]

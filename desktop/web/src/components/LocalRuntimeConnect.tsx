@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import {get,post,type Provider} from '../api'
 import {Button} from './Primitives'
+import {LocalAiSetup} from './LocalAiSetup'
 import {useLocale} from '../i18n'
 
 type LocalRuntime={name:string;base_url:string;models:string[]}
@@ -11,7 +12,7 @@ type LocalRuntime={name:string;base_url:string;models:string[]}
  * connect one with a single click. The engine itself is never bundled or
  * replaced here; DOMINION only points its provider gateway at it.
  */
-export function LocalRuntimeConnect({onConnected}:{onConnected:(provider:Provider,model:string)=>void}){
+export function LocalRuntimeConnect({onConnected}:{onConnected:(providerId:string,model:string)=>void}){
  const en=useLocale()==='en'
  const [runtimes,setRuntimes]=useState<LocalRuntime[]|null>(null)
  const [scanning,setScanning]=useState(false)
@@ -48,7 +49,7 @@ export function LocalRuntimeConnect({onConnected}:{onConnected:(provider:Provide
     local:true,
     toolMode:'compat'
    })
-   onConnected(saved,model)
+   onConnected(saved.id,model)
   }catch(e){
    setError((e as Error).message||(en?'Could not connect the local AI engine.':'로컬 AI 엔진에 연결하지 못했습니다.'))
   }finally{setBusy('')}
@@ -61,15 +62,18 @@ export function LocalRuntimeConnect({onConnected}:{onConnected:(provider:Provide
  }
 
  if(!runtimes.length){
-  return <div data-local-runtimes className="mt-4 w-full rounded-xl border border-divider bg-surface-soft px-4 py-3 text-center">
-   <p className="text-ui-tiny leading-5 text-muted">
-    {en?'No running local AI engine was found. Start Splash, Strata, Ollama or LM Studio on this PC, then scan again. You can also connect a cloud account in Models.'
-     :'켜져 있는 로컬 AI 엔진을 찾지 못했습니다. 이 PC에서 Splash·Strata·Ollama·LM Studio 중 하나를 실행한 뒤 다시 찾아보세요. 클라우드 계정은 모델 설정에서 연결할 수 있습니다.'}
-   </p>
-   <Button type="button" variant="ghost" size="sm" className="mt-2" disabled={scanning} onClick={()=>void scan()}>
-    {scanning?(en?'Scanning…':'찾는 중…'):(en?'Scan again':'다시 찾기')}
-   </Button>
-   {error&&<p role="alert" className="mt-1 text-ui-tiny text-rose-700">{error}</p>}
+  return <div data-local-runtimes className="mt-4 w-full space-y-3">
+   <LocalAiSetup onReady={(providerId,model)=>onConnected(providerId,model)}/>
+   <div className="rounded-xl border border-divider-soft bg-surface-soft px-4 py-3 text-center">
+    <p className="text-ui-tiny leading-5 text-muted">
+     {en?'Already running Splash, Strata, Ollama or LM Studio on this PC? Scan again to connect it directly.'
+      :'이 PC에서 Splash·Strata·Ollama·LM Studio를 이미 실행 중이라면 다시 찾아서 바로 연결할 수 있습니다.'}
+    </p>
+    <Button type="button" variant="ghost" size="sm" className="mt-1" disabled={scanning} onClick={()=>void scan()}>
+     {scanning?(en?'Scanning…':'찾는 중…'):(en?'Scan again':'다시 찾기')}
+    </Button>
+    {error&&<p role="alert" className="mt-1 text-ui-tiny text-rose-700">{error}</p>}
+   </div>
   </div>
  }
 

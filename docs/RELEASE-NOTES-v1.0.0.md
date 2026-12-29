@@ -21,6 +21,7 @@
 - **보안**: 페어링 코드·폴 토큰·기기 토큰은 SHA-256 해시로만 저장하며 평문 기기 토큰은 승인 직후 첫 상태 응답 1회에만 전달됩니다. QR에는 `pair_` 코드만 들어갑니다. 공개 리스너에는 관리 라우트가 등록되지 않아 Serve 경로로 호출하면 404입니다.
 - **PC 휴대폰 연결 화면(desktop web)**: 사이드바 `휴대폰 연결`에서 새 연결 코드/QR 생성, 승인 대기 목록 승인·거부, 연결된 기기 목록·연결 해제, 고급용 수동 기기 토큰 1회 발급을 처리합니다(관리 리스너 `127.0.0.1:4318` 호출, QR은 `qrcode` 패키지로 로컬 렌더링).
 - **소비자용으로 단순화**: 설정 사이드바 기본 항목을 대화·휴대폰 연결·설정으로 줄이고, 대시보드·모델·에이전트·연결·메모리·실행 기록은 `고급 도구 보기` 접힘 안으로 이동했습니다. 설정 헤더의 브랜치·커밋 배지도 제거했습니다.
+- **앱 내 로컬 AI 자동 설치(원클릭)**: 외부 로컬 엔진이 없을 때 첫 대화 화면에서 `로컬 AI 자동 설치 후 시작`을 누르면 엔진이 ① 이 PC에 맞는 추론 엔진(llama.cpp/MLX)이 없으면 앱이 직접 설치하고, ② Hugging Face 카탈로그에서 현재 여유 메모리에 맞는 일반 대화 모델(불필요한 보조 파일·비정상/역할극 변형 제외)을 골라 다운로드하고, ③ 모델을 실행해 `dominion-native` Provider를 자동 등록한 뒤 대화를 시작합니다. 다운로드 진행률·오류·재시도를 표시합니다.
 - **로컬 추론 엔진 자동 감지**: 첫 대화 화면(Provider 미설정)에서 `GET /api/local-runtimes`로 이 PC의 OpenAI 호환 로컬 서버(Splash 8000, Strata 8080, Ollama 11434, LM Studio 1234)를 자동 감지해 `/v1/models` 모델 목록과 함께 보여주고, 모델 버튼 한 번으로 로컬 Provider를 등록·선택합니다. 감지 실패 시에도 대화는 막지 않고 다시 찾기/클라우드 설정 안내를 제공합니다.
 - **Serve 자동 준비**: `새 연결 코드 만들기` 시 443 포트가 비어 있으면 PC가 `tailscale serve --bg <포트>`를 자동 실행해 `.ts.net` 주소를 준비합니다. 443에 다른 서비스가 이미 연결된 경우 덮어쓰지 않고 안내합니다(기존 Serve/Funnel 설정 보존, Funnel은 사용하지 않음).
 - **라이선스**: 저장소 루트에 MIT `LICENSE`를 추가했습니다.
@@ -59,6 +60,7 @@
 | 실제 Tailscale Serve(`https://gim-yeonsuui-macbookpro-2.tail931e92.ts.net`) 경유 E2E: health 최소/베어러, 공개 `/api/pair/approve` 404, QR start→pending→approve→토큰 1회→410, Bearer 채팅 200(mock provider), revoke→401 revoked | 통과 (테스트 후 Serve 443 설정 원복, 기존 11434/9119 유지) |
 | PC 휴대폰 연결 화면 브라우저 E2E(코드 생성·QR 표시·승인·연결 해제·수동 토큰 발급) | 통과 |
 | 로컬 추론 엔진 자동 감지 Rust 테스트 2개 + 실제 엔진 HTTP 검증(모의 Splash 8000 `/v1/models`) + 브라우저 원클릭 연결 검증 | 통과 |
+| **앱 내 원클릭 설치 E2E** (실제 16GB M5 Mac, 브라우저): 첫 실행 → `로컬 AI 자동 설치 후 시작` → Hugging Face에서 GGUF 모델(4.2GB) 다운로드(약 2분) → llama-server 자동 실행 → `dominion-native` Provider 생성 → 실제 메시지 전송 → *"안녕하세요! 😊"* 응답 세션 저장 | 통과 |
 | **실제 Splash 1.9.3 로컬 추론 E2E** (Homebrew 설치, Qwen3.6-35B-A3B-GGUF:UD-Q2_K_XL + DFlash2, 16GB M5): `/api/local-runtimes` 실제 감지 → 브라우저 원클릭 연결 → 실제 한국어 응답 생성·세션 저장(usage 1,271), 실제 Tailscale Serve HTTPS 경유 폰 API `/v1/chat/completions` 200·모델 id 일치·실제 응답 | 통과 |
 | Serve 자동 준비 실기기 검증(빈 443 + 엔진 4319, `DOMINION_SERVE_URL` 없이 `/api/pair/code` 호출) | 통과: 443→4319 자동 등록·실제 HTTPS health 200, 기존 11434/9119 유지, 테스트 후 443 원복 |
 | 소비자 UI 브라우저 검증(고급 도구 기본 숨김·토글 공개·휴대폰 연결 화면 이동) | 통과 |

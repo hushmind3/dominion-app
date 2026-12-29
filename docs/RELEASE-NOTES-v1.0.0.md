@@ -35,6 +35,13 @@
   - `https://*.ts.net`(포트 없음/443)만 QR 기본 등급이며, 사용자 지정 HTTPS 도메인은 수동 입력 경로에서만 허용합니다.
   - 이 규칙은 `EngineContractTest`로 고정했습니다.
 
+## 출시 전 보안·UX 체크리스트 반영 (2026-12-30)
+
+- **Windows 엔진 원클릭 설치**: `llama_release_suffix()`에 `windows/x86_64`·`windows/aarch64` CPU 자산 추가, 최근 llama.cpp 릴리스 중 자산이 있는 릴리스를 선택하고 NVIDIA GPU 감지(`nvidia-smi`) 시 CUDA 12.4 x64 + 일치하는 cudart 런타임을 함께 받아 `tar`/PowerShell `Expand-Archive`로 풀어 DLL·EXE를 `bin/`에 배치한 뒤 `llama-server --version/--help`로 실행 확인. 자산 선택 단위 테스트 3개 통과. (실제 Windows 머신 실행 검증은 미실행)
+- **LiveKit 기본 시크릿 제거**: 하드코딩 기본값 삭제. `DOMINION_LIVEKIT_SECRET` 환경값이 없으면 최초 사용 시 CSPRNG 32바이트를 생성해 vault(`livekit:secret`, 봉인 저장)에 보관·재사용. 테스트로 서명 토큰이 저장된 랜덤 시크릿과 일치함을 확인.
+- **모바일 `/v1` 로컬 store 연동**: `tasks`(goal), `schedules`(automation), `memories`(memory, `character_id` 필터·활성 항목), `connections`(provider·channel, connect/disconnect로 enabled 토글), `vault`(vault), `transactions`(transaction), `notifications`(notification + pending approval)를 실제 SQLite 레코드 조회/변경으로 연결. `/v1/*`는 기존 호스트 가드 유지로 로컬 호스트 외 전달 시 403(공개 노출 없음) 확인.
+- **PC 금고 키 OS 보안 저장소**: macOS Keychain(`security` CLI, 서비스 `kr.dominion.desktop.vault`, 계정 `master-key`) / Windows Credential Manager(`CredWriteW`·`CredReadW`, `windows-sys` 타깃 의존성)에 마스터 키 저장. 기존 `secret.key`는 최초 이관 시 OS 저장소로 가져오고 평문 파일 삭제, OS 저장소 실패 시에만 파일 폴백. 금고 회전 시 OS 저장소 동기화. 새 설치에서 `secret.key` 미생성·재시작 후 시크릿 복호화·파일 마이그레이션을 실제 엔진 바이너리로 검증(임시 전용 키체인 서비스 사용 후 삭제). Keychain/Windows API 모듈 컴파일 확인, 단위 테스트 통과.
+
 ## Google Play 제출 체크리스트
 
 - **버전**: `versionName "1.0.0"`, `versionCode 1`. 업로드 키·Play 앱 서명은 저장소 밖(Play Console/CI 비밀)에서 별도 설정합니다.

@@ -28,6 +28,7 @@
 - 이 저장소의 `desktop/`·`client/`·`cloud-relay/`·`phone-bridge/`·`voice-agent/`만 수정한다. 원본 저장소(`dominion`, `A-4`)는 읽기만 하고 **커밋·푸시·수정하지 않는다.**
 - 인프라 값은 전부 플레이스홀더다(`<D1_DATABASE_ID>`, `<CLOUDFLARE_ACCOUNT_ID>`, `<YOUR_LIVEKIT_SUBDOMAIN>`, `your-worker.your-subdomain.workers.dev`, `your-google-*-client-id.apps.googleusercontent.com`). 실제 비밀값·키를 커밋하지 않는다.
 - 구현·빌드·테스트 통과·실기기 검증을 구분해 보고한다. 통과하지 않은 것을 통과라고 쓰지 않는다.
+- **제품 범위는 1:1 개인 비서다.** 그룹 대화(여러 AI 모델이 한 방에서 대화하는 멀티 에이전트 룸)는 제품용(`dominion-app`)에 포함하지 않고 1:1 개인 비서 경험에만 집중한다. 그룹 대화는 개인 연구용 `dominion` `branch1`에만 남긴다. (토큰 소모·복잡도 절감, UI 단순화)
 
 ---
 
@@ -160,12 +161,14 @@ node web/tests/native-ux.browser.mjs
 - [ ] 무료 오픈소스: 앱·저장소는 MIT, 서버 무료 추론은 공급자 무료 한도 내에서만(유료 자동 결제 금지). 스토어 문구에 "무료"를 보장처럼 쓰지 않는다.
 - [ ] `android.yml` 두 잡(`assembleDebug`+`testDebugUnitTest`, API 35 emulator) 통과, 실기기 최소 2대(Android 12 = minSdk 32, 최신 1대)에서 Step 1·2 수용 기준 재확인.
 - [ ] PC·앱 한 세트로 릴리즈 노트 1개(버전 대응표: PC `v1.0.0` ↔ 앱 `versionName`).
+- [ ] 제품 진입점에서 그룹 대화(멀티 에이전트 룸) 제외 확인 — `desktop/web/src/pages/Rooms.tsx`·`desktop/src/api/rooms/`·`desktop/web/src/App.tsx`의 `rooms` 모드 전환, `client/`의 룸 경로가 기본 UI에 노출되지 않게 한다(연구용 `dominion` `branch1`에만 유지).
 
 ---
 
-## 6. 제품 UI 원칙 (필수)
+## 6. 제품 원칙 (필수)
 
 - **기본 화면에는 개발자용 지표를 노출하지 않는다.** `freshTokens`/`cachedPromptTokens` 같은 토큰 수, 컨텍스트/예산 숫자, `tok/s`, 내부 회차·디버그 정보는 일반 사용자 기본 화면에 두지 않는다. 필요하면 **설정 → 고급/개발자 옵션 안으로만** 숨기고, 기본 화면은 단순·직관적인 AI 비서 UI로 유지한다.
+- **그룹 대화(멀티 에이전트 룸)는 제품에 넣지 않는다.** 여러 AI 모델이 한 방에서 대화하는 멀티 에이전트 룸 기능은 제품용(`dominion-app`)에서 제외하고 **1:1 개인 비서 경험에만 집중**한다. 토큰 소모·복잡도를 크게 줄이고 UI를 극단적으로 단순화하기 위해서다. 그룹 대화는 개인 연구용 `dominion` `branch1`에만 남긴다.
 
 ---
 
@@ -176,5 +179,5 @@ desktop/은 hushmind3/dominion branch1(14bad81, v0.4.8) 스냅샷이다. docs/SE
 Phase 1: desktop/web/tests/connections-ui.test.mjs:78의 낡은 `navigator.clipboard.writeText` 기대를 공용 copyText(web/src/utils/clipboard.ts) 기준으로 고쳐 chat-and-model-ui-contract·Frontend design contract를 초록으로 만들고(제품 코드는 그대로), SET-LAUNCH-PLAN 3.3의 web·sdk·rust 검증 명령을 모두 통과시켜라.
 Phase 2: TAILSCALE-PLAN §4.2~4.3 계약대로 desktop 엔진(127.0.0.1:4317)에 /api/health 인증 옵션·/api/pair/{start,status,revoke}·인바운드 /v1/chat/completions와 관리 리스너(127.0.0.1:4318: /api/pair/code·pending·approve, /api/engine/devices)를 추가하고, TAILSCALE-PLAN §5 Step 1~2대로 client/에 집 PC 연결(수동 URL+토큰 → QR 페어링)을 붙여라.
 규칙: 로컬↔cloud fallback 금지, pair_/deng_ 토큰은 해시로만 저장하고 로그·QR·toString에 원문 금지, 관리 포트는 Tailscale Serve 비노출, tailscale funnel 금지.
-UI 원칙: 기본 화면에 토큰 수(freshTokens/cachedPromptTokens)·컨텍스트/예산 숫자·tok/s·내부 회차 같은 개발자용 지표를 노출하지 말고(필요하면 설정→고급/개발자 옵션 안으로만), 실행한 명령과 통과/실패만 보고해라.
+제품 원칙: 기본 화면에 토큰 수(freshTokens/cachedPromptTokens)·컨텍스트/예산 숫자·tok/s·내부 회차 같은 개발자용 지표를 노출하지 말 것(필요하면 설정→고급/개발자 옵션 안으로만), 그리고 그룹 대화(멀티 에이전트 룸) 기능은 제품에서 제외하고 1:1 개인 비서에만 집중해라(그룹 대화는 연구용 dominion branch1에만 남김). 실행한 명령과 통과/실패만 보고해라.
 ```

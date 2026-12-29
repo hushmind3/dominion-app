@@ -33,3 +33,6 @@ __pycache__/
 /agent-session.jsonl
 /build-activity.log
 /build-activity.old.log
+
+# Generated browser test evidence
+desktop/web/test-results/

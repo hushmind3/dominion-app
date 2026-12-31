@@ -167,6 +167,10 @@ pub(super) fn system_prompt_with_manifest_at(
     }
     let mut items = Vec::new();
     items.append(&mut identity_items);
+    if private && !delegated && custom_prompt.is_none() {
+        crate::notebook::inject(state,None,request.agent_id.as_deref(),session_id,query,
+            &mut prompt,&mut dynamic,&mut items);
+    }
     // The owner's persistent profile is core identity context, not a
     // toggleable memory plugin. Keep it available even when optional memory
     // retrieval is disabled or skipped for this turn.

@@ -9,6 +9,7 @@ mod events;
 mod fields;
 mod kinds;
 mod migrations;
+mod notebook;
 mod platform;
 mod plugin_host;
 mod state;

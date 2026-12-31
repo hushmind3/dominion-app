@@ -1,3 +1,4 @@
+import {help as noteHelp,cacheSummary,parseNote,runNote,draftRequest} from '../notebook'
 import {ConversationSwitch} from '../components/WorkspaceShell'
 import {routeWithTools,type ConversationMode} from '../conversationRouting'
 import {toolLabel,toolDescription} from '../toolPresentation'
@@ -51,7 +52,10 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
  const agents=useRemote<Agent[]>('/api/agents',[],active);
  const providers=useRemote<Provider[]>('/api/providers',[],active);
  const [historyQuery,setHistoryQuery]=useState(''),[historyLimit,setHistoryLimit]=useState(20)
- const history=sessions.value.filter(session=>!session.roomId&&session.title.toLocaleLowerCase().includes(historyQuery.trim().toLocaleLowerCase()))
+ const history=useMemo(()=>{
+  const needle=historyQuery.trim().toLocaleLowerCase()
+  return sessions.value.filter(session=>!session.roomId&&(!needle||session.title.toLocaleLowerCase().includes(needle)))
+ },[sessions.value,historyQuery])
  const [preferredRoute,setPreferredRoute]=useState<{providerId:string;model:string}|undefined>(()=>{
   try{const saved=JSON.parse(localStorage.getItem('dominion.chat.model')||'null');if(typeof saved?.providerId==='string'&&typeof saved?.model==='string')return saved}catch{}
  })
@@ -458,9 +462,29 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
   }
   setSlashOpen(false);void executeCommand(item.command);
  };
+ const notePending=useRef(false)
+ const [draft,setDraft]=useState<{path:string;session:string;message:string;agent:string}>()
+ const draftAnswer=draft&&draft.session===current&&draft.agent===agentId
+  ?messages.find(m=>m.id===draft.message&&m.role==='assistant')?.content:undefined
  const send=async(e?:FormEvent)=>{
   e?.preventDefault();const text=input.trim();
   if(!text&&!pendingImages.length)return;
+  if(notePending.current)return
+  if(text==='/md cache'){setCommandInfo(cacheSummary(messages));setInput('');return}
+  const note=parseNote(text,/답변.*스킬/.test(text)?messages.slice().reverse().find(m=>m.role==='assistant')?.content:undefined)
+  if(note){
+   if(busy||stream.current||selectedSession?.roomId||(current&&sessions.loading))return
+   if(pendingImages.length){setError('문서는 첨부 없이 저장해 주세요.');return}
+   notePending.current=true;setError('');setSlashOpen(false)
+   try{
+    const result=await runNote(note,{agentId:agentId||undefined,sessionId:current},post)
+    if(view.current===current){setCommandInfo(result);if(note.path===draft?.path&&note.action==='set')setDraft(undefined);setInput(old=>old.trim()===text?'':old)}
+   }catch(err){if(view.current===current)setError((err as Error).message)}
+   finally{notePending.current=false}
+   return
+  }
+  const skill=draftRequest(text)
+  let answerId=''
   if(text.startsWith('/')){
    if(busy&&text!=='/stop')return;
    await executeCommand(text);return;
@@ -532,11 +556,16 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
      setUploading(false);
     }
    }
+   if(skill){
+    const creator=await post<{text:string}|null>('/api/notebook',{action:'read',path:'skills/skill-creator/SKILL.md',agentId:agentId||undefined})
+    if(controller.signal.aborted)return
+    if(creator?.text)skill.prompt+='\n'+creator.text.slice(0,1800)
+   }
    streamStarted=true;
    await streamChat({
     sessionId:id,clientTurnId,agentId:agentMode?agentId:undefined,directChat:interactionMode==='chat',interactionMode,
-    providerId:agentMode?manual?.providerId:providerId,model:agentMode?manual?.model:model,input:text,
-    toolsEnabled:routeWithTools(interactionMode,toolsEnabled),toolsExecutionEnabled:routeWithTools(interactionMode,toolsEnabled),autoLearning:agentMode&&autoLearn,attachmentIds,
+    providerId:agentMode?manual?.providerId:providerId,model:agentMode?manual?.model:model,input:skill?.prompt??text,
+    toolsEnabled:!skill&&routeWithTools(interactionMode,toolsEnabled),toolsExecutionEnabled:!skill&&routeWithTools(interactionMode,toolsEnabled),autoLearning:!skill&&agentMode&&autoLearn,attachmentIds,
     reasoningLanguage:reasoningKo?'ko':'original',reasoningEffort:effectiveReasoningEffort||undefined,thinking:conversationThinking(effectiveReasoningEffort,effectiveThinkingEnabled,canDisableThinking),
    },event=>{
     if(controller.signal.aborted||stoppingRef.current||stream.current!==controller)return;
@@ -548,6 +577,7 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
      refresh('/api/sessions/'+encodeURIComponent(id!)+'/messages');
     }
     if(event.type==='assistant_saved'){
+     answerId=String(event.messageId);
      if(pendingTurn.current?.id===clientTurnId)pendingTurn.current=null;
      releaseSentImages();flushStreamBuffer();setSavedMessageId(event.messageId);refresh('/api/sessions',...(id?['/api/sessions/'+encodeURIComponent(id)+'/messages']:[]));}
     if(event.type==='text')queueStreamDelta('text',event.text);
@@ -561,6 +591,9 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
     if(event.type==='done')serverTerminal=true;
     if(event.type==='error'){serverTerminal=true;throw Error(event.message);}
    },controller.signal);
+   if(skill&&id&&answerId&&serverTerminal&&!controller.signal.aborted){
+    setDraft({path:skill.path,message:answerId,session:id,agent:agentId})
+   }
   }catch(e){
    if(!controller.signal.aborted&&view.current===id){
     let notice=translateError((e as Error).message);
@@ -641,6 +674,7 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
    <header className="chat-header relative flex h-13 shrink-0 items-center justify-between gap-2 border-b border-divider bg-surface px-4">
     <Button size="icon" variant="ghost" onClick={()=>setShowHistory(x=>!x)} title={showHistory?t('chat.listCollapse'):t('chat.listExpand')} aria-label={showHistory?t('chat.listCollapse'):t('chat.listExpand')}><Menu size={18}/></Button>
     <ConversationSwitch mode="chat" onChange={switchMode}/>
+    <Button type="button" variant="ghost" title="대화 문서 · 기억과 스킬" onClick={()=>setCommandInfo(commandInfo?'':noteHelp)}>MD</Button>
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
      <div className="chat-model-controls relative flex min-w-0 items-center gap-1">
       <SelectInput aria-label={t('chat.selectProvider')} title={selectedProvider?.name||t('chat.autoProvider')} value={providerId} onChange={e=>{if(e.target.value)setRoute(e.target.value,'');else{setOverride(undefined);if(initialProvider)onSession(undefined)}}} className="!w-[124px] !pl-1.5 !border-0 !bg-transparent !py-1 !pr-6 !text-ui-xs"><option value="" disabled>{t('chat.selectProvider')}</option>{providers.value.filter(p=>p.enabled).map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</SelectInput>
@@ -679,6 +713,14 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
    <div className="conversation-composer-wrap sticky bottom-0 z-10"><div className="mx-auto w-full max-w-[860px]">{approval&&<div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><div><ShieldAlert size={20}/><span><strong>{t('chat.approval')}</strong><small title={toolDescription(approval.tool)}>{toolLabel(approval.tool)} · {formatRunEventDetail(approval.args??{}).slice(0,150)}</small></span></div><div><Action variant="secondary" disabled={approvalBusy} onClick={()=>approve(false)}>{t('chat.deny')}</Action><Action disabled={approvalBusy} onClick={()=>approve(true)}><Check size={15}/> {t('chat.approve')}</Action></div></div>}
     {visibleAlert&&<div role="alert" className="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700"><CircleHelp size={16}/>{visibleAlert}<Button type="button" aria-label="오류 닫기" onClick={()=>setDismissedError({session:current,message:visibleAlert})}><X size={14}/></Button></div>}
     {modelError&&!model&&<div className="mb-3 text-xs text-muted">{t('chat.connectionUnavailable')} <Button onClick={openModels}>{t('chat.manage')} <ArrowRight size={13}/></Button></div>}
+    {draft&&draftAnswer&&<div className="flex gap-2 items-center text-xs">
+     <span>{draft.path}</span>
+     <Button type="button" variant="secondary" onClick={()=>{
+      if(input.trim()){setError('입력 중인 내용을 먼저 보내 주세요.');return}
+      setInput('/md set '+draft.path+' '+draftAnswer);setSlashOpen(false);inputRef.current?.focus()
+     }}>초안 검토 · 전송하면 저장</Button>
+     <Button type="button" variant="ghost" onClick={()=>setDraft(undefined)}>닫기</Button>
+    </div>}
     {commandInfo&&<div role="status" className="mb-3 max-h-36 overflow-auto whitespace-pre-wrap rounded-xl border border-brand-wash bg-brand-subtle p-3 text-xs leading-6 text-ink-warm">{commandInfo}</div>}
     <div className="relative">
     {pendingImages.length>0&&<div className="mb-2 flex flex-wrap items-center gap-2">
@@ -696,7 +738,7 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
     </div>}
     {slashOpen&&<SlashMenu items={slashItems} active={slashActive} onChoose={chooseSlash}/>}
     <form onSubmit={send} className="conversation-composer">
-     <TextArea ref={inputRef} rows={1} placeholder={t("chat.inputPlaceholder")} value={input} onChange={e=>{const next=e.target.value;setInput(next);setSlashOpen(next.startsWith('/')&&!next.includes('\n'));setSlashActive(0);const el=e.currentTarget;el.style.height='auto';el.style.height=Math.min(el.scrollHeight,180)+'px'}} onKeyDown={appendKey} onPaste={onPasteImages} aria-controls="dominion-slash-menu" aria-expanded={slashOpen} className="conversation-composer-input"/>
+     <TextArea ref={inputRef} rows={1} placeholder={t("chat.inputPlaceholder")} value={input} onChange={e=>{const next=e.target.value;setInput(next);setSlashOpen(next.startsWith('/')&&!next.startsWith('/md')&&!next.includes('\n'));setSlashActive(0);const el=e.currentTarget;el.style.height='auto';el.style.height=Math.min(el.scrollHeight,180)+'px'}} onKeyDown={appendKey} onPaste={onPasteImages} aria-controls="dominion-slash-menu" aria-expanded={slashOpen} className="conversation-composer-input"/>
      <div className="chat-composer-controls conversation-composer-controls">
       <div className="chat-composer-options conversation-composer-options">
        <Button type="button" variant="ghost" size="icon" className="!border-0 !bg-transparent !text-ink-muted max-md:min-h-11 max-md:min-w-11" title={t('chat.attach')} aria-label={t('chat.attach')} onClick={()=>imageInputRef.current?.click()} disabled={busy||uploading||Boolean(selectedSession?.roomId)}>{uploading?<LoaderCircle size={16} className="animate-spin"/>:<Paperclip size={16}/>}</Button>

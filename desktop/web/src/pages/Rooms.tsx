@@ -1,3 +1,4 @@
+import {cacheSummary,parseNote,runNote} from '../notebook'
 import {toolLabel} from '../toolPresentation'
 import {ConversationSettings} from '../components/ConversationSettings'
 import {usePersistentConversationToggle,usePersistentReasoningEffort,usePersistentKoreanReasoning} from '../hooks/usePersistentConversationPreference'
@@ -423,11 +424,23 @@ function RoomConversation({room,agents,providers,openList,showList,openSession,o
  const loadKnowledge=async()=>{setKnowledgeBusy(true);try{setKnowledge(await get<any[]>('/api/rooms/'+room.id+'/knowledge'))}catch(e){setError((e as Error).message)}finally{setKnowledgeBusy(false)}}
  const openKnowledge=async()=>{setKnowledgeOpen(true);setKnowledgeNotice('');await loadKnowledge()}
  const learnKnowledge=async()=>{if(knowledgeBusy)return;setKnowledgeBusy(true);setKnowledgeNotice('');try{await post('/api/rooms/'+room.id+'/knowledge/learn',{});setKnowledgeNotice(t('rooms.knowledgeQueued'));setTimeout(()=>void loadKnowledge(),2500)}catch(e){setError((e as Error).message)}finally{setKnowledgeBusy(false)}}
+ const [noteInfo,setNoteInfo]=useState('')
  const send=async(event?:FormEvent)=>{
   event?.preventDefault()
   if((!input.trim()&&!pendingImages.length)||sending)return
   setSending(true);setError('');jumpDown()
   const contents=input.trim(),recipients=[...targets]
+  if(contents==='/md cache'){setNoteInfo(cacheSummary(messages));setSending(false);setInput('');return}
+  const note=parseNote(contents,/답변.*스킬/.test(contents)?messages.slice().reverse().find(m=>m.role==='assistant')?.content:undefined)
+  setNoteInfo('')
+  if(note){
+   try{
+    if(pendingImages.length)throw Error('문서는 첨부 없이 저장해 주세요.')
+    setNoteInfo(await runNote(note,{roomId:room.id,sessionId},post))
+    setInput(old=>old.trim()===contents?'':old)
+   }catch(err){setError((err as Error).message)}finally{setSending(false)}
+   return
+  }
   let attachmentIds:string[]=[]
   try{
    if(pendingImages.length){
@@ -469,6 +482,7 @@ function RoomConversation({room,agents,providers,openList,showList,openSession,o
 
     {pendingApprovals.length>0&&<div className="room-approvals-stack" ref={approvalRef} tabIndex={-1}>{pendingApprovals.map(approval=><div key={approval.id} className="room-approval" data-room-approval><div><ShieldCheck size={15}/><strong>{toolLabel(approval.tool)}</strong><span>{t('rooms.approvalRequest')}</span></div><details><summary>{t('rooms.approvalShow')}</summary><pre>{formatRunEventDetail(approval.args)}</pre></details><div className="room-approval-actions"><Button size="sm" variant="ghost" disabled={Boolean(approvalBusy)} onClick={()=>void approve(approval.id,false)}>{t('rooms.deny')}</Button><Button size="sm" variant="primary" disabled={Boolean(approvalBusy)} onClick={()=>void approve(approval.id,true)}>{approvalBusy===approval.id?t('rooms.processing'):t('rooms.approveOnce')}</Button></div></div>)}</div>}
     {error&&<Notice message={error}/>}
+    {noteInfo&&<div role="status" className="max-h-36 overflow-auto whitespace-pre-wrap p-2 text-xs">{noteInfo}</div>}
     <form className="conversation-composer" onSubmit={send}>
      <TextArea ref={inputRef} className="conversation-composer-input" aria-label={t('rooms.messageAria')} placeholder={mode==='mentioned'?t('rooms.mentionPlaceholder'):t('chat.inputPlaceholder')} value={input} onChange={e=>{setInput(e.target.value);e.currentTarget.style.height='auto';e.currentTarget.style.height=Math.min(e.currentTarget.scrollHeight,180)+'px'}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send()}}} onPaste={onPasteImages} rows={1} disabled={sending}/>
      <div className="chat-composer-controls conversation-composer-controls">

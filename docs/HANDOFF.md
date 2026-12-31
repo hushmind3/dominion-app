@@ -1,5 +1,14 @@
 # A-4 현재 상태와 다음 작업
 
+## 2027-01-01 Android ↔ PC 문서 동기화 v1 (개발 브랜치)
+
+기존 PC 대화와 Android 연결 설정에 통합. 별도 HTML 의존 없음. Android 계정별 EncryptedRecordStore에 오프라인 편집본과 마지막 PC 버전을 보관한다. PC 페어링 후 폰에 나온 /md link 코드로 선택한 한 공간의 MEMORY.md, USER.md, SOUL.md, skills/shared/SKILL.md만 허용한다. /md unlink 코드로 이후 전송을 차단한다. 기존 사본은 유지한다. AI 참조는 별도 동의 후 도구 없는 completeForMobile 요청 전체에 문서별 300자까지 포함하며 클라우드 전송 가능. 기본 꺼짐.
+
+자동 동기화 사용 시 앱이 화면에 있는 동안 시작과 90초마다, 편집 저장 시 POST /api/engine/notebook v1. 기존 페어링 인증과 별도 연결 허가 모두 필요. PC 교체 시 자동 전송 중단, 새로 켜면 빈 문서만 채우고 충돌은 보류. 버전 역행은 거부. 장애 시 로컬 저장 유지. 중단하려면 앱에서 자동 동기화와 AI 참조를 끄고 PC에서 연결 해제. 이전 바이너리로 복귀해도 새 모바일 사본은 이전 버전에서 읽을 수 없다.
+
+검증 범위는 Kotlin JVM 단위 3건, 분리된 Rust/SQLite 테스트 4건, 데스크톱 웹 테스트 6건과 빌드, 브라우저 문서 명령 및 Kotlin OkHttp ↔ Axum 테스트 서버 왕복. 테스트용 기기 레코드와 Android 저장소 대역 사용. 실기기, 전체 데스크톱 설치판, 실제 모델 과금·성능 미검증. 대화 전체, iOS, 클라우드 보관, 동시 다중 공간은 미지원.
+
+
 ## 2026-12-31 통합판 대화 하네스 — v1.0.1 릴리즈
 
 `dev/conversation-harness-1231`을 main에 병합해 v1.0.1로 릴리즈했다. 그룹 대화 복원 665d4ae, Android PC 우선 1689365, 데스크톱 대화 문서 8da0478이 포함된다. 채팅 MD 도움말에서 시작한다. PC 전체 빌드(웹·Rust·Tauri release DMG)와 Android 단위 테스트·debug APK 빌드를 확인했고, macOS 설치본을 이 Mac에 설치해 번들 엔진 v1.0.1로 실행했다. 실제 9인 대화와 모델 변경의 GUI 수동 확인, Android 실기기 PC 우선·PC 전원 전환, 기기 간 문서 동기화는 아직 미검증이다. 아래 A-4 단독 시기 기록과 현재 통합판을 구별한다.

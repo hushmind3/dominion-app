@@ -153,6 +153,7 @@ pub fn router(state: AppState) -> Router {
         // Home-PC engine pairing for dominion-app (docs/TAILSCALE-PLAN.md).
         // Admin routes (approve/devices/code) live only on the loopback admin
         // listener built by engine_pair::admin_router.
+        .route("/api/engine/notebook", post(crate::notebook::paired).layer(axum::extract::DefaultBodyLimit::max(384 * 1024)))
         .route("/api/pair/start", post(engine_pair::pair_start))
         .route("/api/pair/status", get(engine_pair::pair_status))
         .route("/api/pair/revoke", post(engine_pair::pair_revoke))
@@ -573,7 +574,7 @@ pub(crate) fn is_engine_public_path(path: &str) -> bool {
     matches!(
         path,
         "/api/health" | "/api/pair/start" | "/api/pair/status" | "/api/pair/revoke"
-            | "/v1/chat/completions"
+            | "/v1/chat/completions" | "/api/engine/notebook"
     )
 }
 /// Pairing/admin namespaces must fall through to the router's 404 on the

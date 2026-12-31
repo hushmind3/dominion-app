@@ -373,6 +373,9 @@ fun EngineConnectScreen(
             }
             Spacer(Modifier.height(14.dp))
 
+            if (cloud.savedAccountId() != null) androidx.compose.runtime.key(engineState) {
+                NotebookSettings(cloud.notebook, lang)
+            }
             when (engineState) {
                 is EngineUiState.Connected -> {
                     if (cloud.hybridAvailable()) {
@@ -467,6 +470,84 @@ fun EngineConnectScreen(
                 style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun NotebookSettings(service: com.dominion.mobile.data.remote.DeviceNotebook, lang: Lang) {
+    var open by remember { mutableStateOf(false) }
+    var view by remember { mutableStateOf<com.dominion.mobile.data.remote.DeviceNotebook.View?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    fun runChange(sync: Boolean, edit: (com.dominion.mobile.data.remote.NotebookReplica) ->
+        com.dominion.mobile.data.remote.NotebookReplica = { it }) {
+        val expected = view
+        busy = true
+        scope.launch {
+            try {
+                view = service.change(expected, edit = edit)
+                status = ""
+                if (sync && view?.book?.enabled == true) {
+                    try { view = service.change(sync = true) }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) {
+                        status = tr(lang, "폰에 보관 중 · PC 연결 또는 허가를 확인하세요.", "Saved locally. Check the PC connection and permission.")
+                    }
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                status = tr(lang, "저장 실패 또는 문서 변경 · 초안을 복사한 뒤 다시 여세요.", "Save failed or data changed. Copy your draft before reopening.")
+            } finally { busy = false }
+        }
+    }
+    OutlinedButton(onClick = {
+        open = !open
+        view = null
+        if (open) runChange(false)
+    }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text(tr(lang, "기억·스킬 동기화", "Notebook sync"))
+    }
+    if (!open) return
+    if (status.isNotBlank()) Text(status)
+    val current = view ?: return
+    val book = current.book
+    if (current.code.isNotBlank()) {
+        Text(tr(lang, "새 PC에 연결하면 폰의 문서를 전송합니다. 양쪽 내용이 다르면 선택 전까지 보류됩니다.",
+            "Linking a new PC sends phone documents. Conflicting edits require a choice."))
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(tr(lang, "PC의 원하는 대화에서 입력", "Enter in the chosen PC chat") + "\n/md link " + current.code)
+        }
+        Text(tr(lang, "기억·선호·말투·shared 스킬 4개가 양방향으로 복사됩니다. PC에서 /md unlink 코드로 차단해도 사본은 남습니다.",
+            "Two-way sync for memory, preferences, persona and shared skill. /md unlink CODE stops access but keeps copies."))
+        OutlinedButton(onClick = { runChange(!book.enabled) { it.copy(enabled = !it.enabled) } }, enabled = !busy) {
+            Text(if (book.enabled) tr(lang,"자동 동기화 끄기","Pause sync") else tr(lang,"자동 동기화 켜기","Enable sync"))
+        }
+        if (book.enabled) OutlinedButton(onClick = { runChange(true) }, enabled = !busy) {
+            Text(tr(lang, "지금 동기화", "Sync now"))
+        }
+    }
+    Text(book.scope.ifBlank { tr(lang,"기기 보관","On device") } + " · " + tr(lang, "미전송", "Pending") + " " + book.edits.size)
+    Text(tr(lang, "아래 옵션은 이 계정의 도구 없는 모바일 AI 요청 전체에 문서별 앞 300자를 포함합니다. 클라우드에도 전송될 수 있습니다.",
+        "Optional. Include up to 300 characters per document in all tool-free mobile AI requests for this account, including cloud requests."))
+    OutlinedButton(onClick = { runChange(false) { it.copy(useInChat = !it.useInChat) } }, enabled = !busy) {
+        Text(if (book.useInChat) tr(lang,"AI 참조 끄기","Disable AI access") else tr(lang,"AI 참조 허용","Allow AI access"))
+    }
+    for (path in com.dominion.mobile.data.remote.sharedPaths) {
+        var draft by remember(path, book.text(path)) { mutableStateOf(book.text(path)) }
+        Text(path)
+        if (book.conflict(path)) {
+            Text(tr(lang,"양쪽에서 변경됨 · PC 내용","Conflict · PC copy") + "\n" + book.remote.getValue(path).text)
+            OutlinedButton(onClick = { runChange(false) { it.copy(edits = it.edits - path) } }, enabled = !busy) {
+                Text(tr(lang,"PC 내용 채택","Keep PC copy"))
+            }
+        }
+        androidx.compose.material3.OutlinedTextField(value = draft, onValueChange = { if (it.length <= 12000) draft = it },
+            enabled = !busy, maxLines = 6, modifier = Modifier.fillMaxWidth())
+        OutlinedButton(onClick = { runChange(true) { it.edit(path, draft) } },
+            enabled = !busy && (book.conflict(path) || draft != book.text(path))) {
+            Text(if (book.conflict(path)) tr(lang,"편집본으로 교체","Replace with draft") else tr(lang,"저장","Save"))
         }
     }
 }

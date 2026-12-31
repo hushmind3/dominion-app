@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.material3.Text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,16 @@ class MainActivity : ComponentActivity() {
             try {
                 val container=withContext(Dispatchers.IO) { (application as DominionApplication).container }
                 ready = true
+                lifecycleScope.launch {
+                    lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                        while (true) {
+                            try { container.cloudAccount.notebook.refresh() }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { /* Pending edits stay encrypted for the next foreground retry. */ }
+                            kotlinx.coroutines.delay(90_000)
+                        }
+                    }
+                }
                 if(container.cloudAccount.savedAccountId()!=null)
                     com.dominion.mobile.platform.background.FirebasePush.ensureEventually(
                         applicationContext,container.cloudAccount)

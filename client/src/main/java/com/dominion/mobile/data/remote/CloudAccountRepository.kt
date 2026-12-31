@@ -229,6 +229,7 @@ class CloudAccountRepository(
     private val appContext = context.applicationContext
     private val store = EncryptedRecordStore(appContext, "dominion_cloud_session", MobileSession::class.java)
     private val lock = Mutex()
+    internal val notebook by lazy { DeviceNotebook(appContext, engineConnection::current, ::savedAccountId) }
     private val hybrid = EncryptedRecordStore(appContext, "dominion_hybrid", HybridGrant::class.java)
     @Volatile private var offlineBinding: String? = null
     @Volatile private var retryAfter = 0L
@@ -551,13 +552,16 @@ class CloudAccountRepository(
      * model step; refresh/selection still check the real account and model list. */
     suspend fun completeForMobile(model:String,messages:List<CloudChatMessage>,maxTokens:Int=512,nativeTools:List<String>?=null):CloudCompletion =
         withContext(Dispatchers.IO){
+            fun contextual(owner: String): List<CloudChatMessage> =
+                if (!nativeTools.isNullOrEmpty()) messages
+                else runCatching { notebook.attach(owner, messages) }.getOrDefault(messages)
             if(localMode()){
-                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools).validated()
+                val request=CloudCompletionRequest("dominion/free-auto",contextual(requireNotNull(savedAccountId())),max_tokens=maxTokens,native_tools=nativeTools).validated()
                 return@withContext engineConnection.complete(request).verified(request.model)
             }
             withSessionToken{token->
-                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools).validated()
                 val owner = requireNotNull(cloudSession()?.takeIf { it.token == token }?.verifiedAccountId)
+                val request=CloudCompletionRequest("dominion/free-auto",contextual(owner),max_tokens=maxTokens,native_tools=nativeTools).validated()
                 val pc = engineConnection.current()
                 if (pc != null) {
                     val key = binding(owner, pc.token)

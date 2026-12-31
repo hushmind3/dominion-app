@@ -39,3 +39,16 @@ test('cache report weights actual tokens and skips missing or estimated data',as
  assert.match(cacheSummary([row(100,90),row(900,0),row(1000,null),row(300,300,true)]),/9\.0%/)
  assert.match(cacheSummary([row(1,2)]),/없습니다/)
 })
+test('phone grants stay local to the selected notebook and never enter chat',async()=>{
+ const code='0123456789abcdef'
+ for(const action of ['link','unlink']){
+  const note=parseNote('/md '+action+' '+code)
+  const out=await runNote(note,{roomId:'r'},async(url,data)=>{
+   assert.equal(url,'/api/notebook')
+   assert.deepEqual(data,{roomId:'r',action,text:code})
+   return {text:'저장됨'}
+  })
+  assert.equal(out,'저장됨')
+ }
+ assert.equal(parseNote('/md link invalid').action,'help')
+})

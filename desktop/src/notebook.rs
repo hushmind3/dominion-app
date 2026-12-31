@@ -103,6 +103,9 @@ pub async fn handle(
     let action = input["action"].as_str().unwrap_or("");
     let path = input["path"].as_str().unwrap_or("");
     let text = input["text"].as_str().unwrap_or("").trim();
+    if matches!(action, "link" | "unlink") {
+        return grant(&state, &id, action, text);
+    }
     let read = || {
         state
             .store
@@ -351,4 +354,123 @@ mod tests {
                 <= 4200
         );
     }
+}
+const GRANT: &str = "notebook_device_binding";
+const SYNC_PATHS: [&str; 4] = ["MEMORY.md", "USER.md", "SOUL.md", "skills/shared/SKILL.md"];
+// Serialize grant changes with sync. No lock spans I/O with the phone.
+static SYNC: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn grant(state: &AppState, id: &str, action: &str, code: &str) -> Result<Json<Value>, Failure> {
+    if code.len() != 16 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(bad("휴대폰의 문서 연결 코드 16자리를 확인하세요."));
+    }
+    let code = code.to_ascii_lowercase();
+    let _guard = SYNC.lock().map_err(|_| bad("연결 잠금 오류"))?;
+    let on = action == "link";
+    state
+        .store
+        .mutate_record(GRANT, &code, json!({"id":code,"book":id}), |v| {
+            if v["book"] != id {
+                return Err("다른 공간에 연결된 코드입니다. 휴대폰에서 새 연결을 만드세요.".into());
+            }
+            v["enabled"] = json!(on);
+            Ok(vec![])
+        })
+        .map_err(|e| bad(&e))?;
+    Ok(Json(
+        json!({"text":if on {"이 공간의 기억·선호·말투·shared 스킬 양방향 동기화 허용"}else{"추가 동기화 차단 · 기기에 저장된 사본은 유지됩니다."}}),
+    ))
+}
+
+fn exchange(state: &AppState, fingerprint: &str, input: Value) -> Result<Json<Value>, Failure> {
+    use sha2::{Digest, Sha256};
+    let nonce = input["nonce"]
+        .as_str()
+        .filter(|x| x.len() == 32 && x.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| bad("nonce"))?;
+    if input["version"] != 1 || fingerprint.len() != 64 {
+        return Err(bad("version"));
+    }
+    let code = format!(
+        "{:x}",
+        Sha256::digest(format!("dominion-note-v1:{fingerprint}:{nonce}"))
+    );
+    let _guard = SYNC.lock().map_err(|_| bad("lock"))?;
+    let denied = || (StatusCode::FORBIDDEN, Json(json!({"error":"not_linked"})));
+    let g = state
+        .store
+        .get(GRANT, &code[..16])
+        .filter(|v| v["enabled"] == true)
+        .ok_or_else(denied)?;
+    let id = g["book"].as_str().ok_or_else(denied)?;
+    if let Some(room) = id.strip_prefix("room:") {
+        state
+            .store
+            .get(crate::kinds::room::ROOM, room)
+            .ok_or_else(denied)?;
+    }
+    if let Some(agent) = id.strip_prefix("agent:") {
+        state
+            .store
+            .get(crate::kinds::agent::AGENT, agent)
+            .ok_or_else(denied)?;
+    }
+    let writes = input["writes"].as_object().ok_or_else(|| bad("writes"))?;
+    if writes.keys().any(|p| !SYNC_PATHS.contains(&p.as_str())) {
+        return Err(bad("path"));
+    }
+    let empty = || json!({"id":id,"docs":{}});
+    let book = if writes.is_empty() {
+        state.store.get(BOOK, id).unwrap_or_else(empty)
+    } else {
+        state
+            .store
+            .mutate_record(BOOK, id, empty(), |book| {
+                let mut history = Vec::new();
+                for (path, w) in writes {
+                    let expected = w["rev"].as_u64().ok_or("rev")?;
+                    let text = w["text"].as_str().ok_or("text")?.trim();
+                    // Return the winning revision on stale/replayed writes.
+                    if book["docs"][path]["rev"].as_u64().unwrap_or(0) != expected
+                        || book["docs"][path]["text"].as_str().unwrap_or("") == text
+                    {
+                        continue;
+                    }
+                    history.extend(update(
+                        book,
+                        path,
+                        if text.is_empty() { "clear" } else { "set" },
+                        text,
+                        Some(expected),
+                    )?);
+                }
+                Ok(history)
+            })
+            .map_err(|e| bad(&e))?
+    };
+    let mut docs = json!({});
+    for path in SYNC_PATHS {
+        let row = &book["docs"][path];
+        docs[path] = json!({"rev":row["rev"].as_u64().unwrap_or(0),"text":row["text"].as_str().unwrap_or("")});
+    }
+    Ok(Json(json!({"version":1,"scope":id,"docs":docs})))
+}
+
+pub async fn paired(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(input): Json<Value>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let device = match crate::api::engine_pair::authorize_engine(&state, &headers) {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    let mut response =
+        exchange(&state, device["token_hash"].as_str().unwrap_or(""), input).into_response();
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
 }

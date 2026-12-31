@@ -55,7 +55,7 @@ impl EngineConnection {
             .build()
             .map_err(|e| e.to_string())?;
         let standalone = std::env::var("DOMINION_DESKTOP_STANDALONE").ok().as_deref() == Some("1");
-        if !standalone && health(&client, "http://127.0.0.1:4317", None) {
+        if !standalone && compatible_existing(&client, "http://127.0.0.1:4317") {
             return Ok(Self {
                 origin: "http://127.0.0.1:4317".into(),
                 child: None,
@@ -165,13 +165,24 @@ fn preferred_listener(port: Option<u16>) -> Result<TcpListener, String> {
     TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())
 }
 fn health(client: &Client, origin: &str, instance: Option<&str>) -> bool {
+    health_payload(client, origin).is_some_and(|health| is_dominion(&health, instance))
+}
+fn health_payload(client: &Client, origin: &str) -> Option<Value> {
     client
         .get(format!("{origin}/api/health"))
         .send()
         .ok()
         .filter(|response| response.status().is_success())
         .and_then(|response| response.json::<Value>().ok())
-        .is_some_and(|health| is_dominion(&health, instance))
+}
+/// A gateway left by another DOMINION installation is borrowed only when its
+/// API/version matches this app. Older or unrelated engines stay untouched and
+/// the app starts its own bundled engine instead.
+fn compatible_existing(client: &Client, origin: &str) -> bool {
+    health_payload(client, origin).is_some_and(|health| is_compatible_existing(&health))
+}
+fn is_compatible_existing(value: &Value) -> bool {
+    is_dominion(value, None) && value["version"].as_str() == Some(env!("CARGO_PKG_VERSION"))
 }
 fn is_dominion(value: &Value, instance: Option<&str>) -> bool {
     value["ok"] == true
@@ -228,6 +239,18 @@ mod tests {
             &json!({"ok":true,"service":"other","runtime":"rust","engine":"rust"}),
             None
         ));
+    }
+    #[test]
+    fn incompatible_existing_engine_is_not_borrowed() {
+        assert!(is_compatible_existing(&json!({
+            "ok":true,"service":"dominion","runtime":"rust","engine":"rust","version":env!("CARGO_PKG_VERSION")
+        })));
+        assert!(!is_compatible_existing(&json!({
+            "ok":true,"service":"dominion","runtime":"rust","engine":"rust","version":"0.4.8"
+        })));
+        assert!(!is_compatible_existing(&json!({
+            "ok":true,"service":"dominion","runtime":"rust","engine":"rust"
+        })));
     }
     #[test]
     fn occupied_remembered_port_uses_another_available_port() {

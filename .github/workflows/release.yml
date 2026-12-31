@@ -40,6 +40,9 @@ jobs:
         shell: bash
         env:
           CI: 'true'
+          DOMINION_RELEASE_COMMIT: ${{ github.sha }}
+          DOMINION_RELEASE_BRANCH: ${{ github.ref_name }}
+          DOMINION_RELEASE_DIRTY: 'false'
         run: |
           cd desktop
           node scripts/build-desktop.mjs --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}

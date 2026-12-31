@@ -129,12 +129,48 @@ fn bridge_supported_kind(kind: &str) -> bool {
     !matches!(kind, "cli" | "anthropic" | "codex")
 }
 
+const PHONE_ROUTE:&str="phone_inference_policy";
+fn local_endpoint(base:&str)->bool {
+    reqwest::Url::parse(base).is_ok_and(|url|
+        matches!(url.scheme(),"http"|"https") && url.username().is_empty() && url.password().is_none()
+        && matches!(url.host_str(),Some("localhost"|"127.0.0.1"|"[::1]")))
+}
+
+pub async fn set_phone_route(State(state):State<AppState>,Json(input):Json<Value>)->Result<Json<Value>,StatusCode>{
+    let selected=input["provider"].as_str().ok_or(StatusCode::BAD_REQUEST)?;
+    let mut row=json!({"id":"default","provider":selected});
+    if !selected.is_empty(){
+        let provider=state.store.get(crate::kinds::provider::PROVIDER,selected)
+            .filter(|p|p["enabled"]!=false && gateway::provider_eligible(p)
+                && bridge_supported_kind(p["kind"].as_str().unwrap_or("openai")))
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let url=gateway::resolved_base_url(&provider);
+        if !local_endpoint(&url) && !url.starts_with("https://"){return Err(StatusCode::BAD_REQUEST)}
+        row["url"]=json!(url);
+    }
+    state.store.put(PHONE_ROUTE,&row).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(json!({"provider":selected})))
+}
+
+pub async fn phone_route(State(state):State<AppState>)->Json<Value>{
+    let row=state.store.get(PHONE_ROUTE,"default").unwrap_or(Value::Null);
+    Json(json!({"provider":row["provider"].as_str().unwrap_or("")}))
+}
+
 fn resolve_route(state: &AppState, request: &CompletionRequest) -> Result<gateway::Route, String> {
+    let policy=state.store.get(PHONE_ROUTE,"default").unwrap_or(Value::Null);
+    let target=policy["provider"].as_str().unwrap_or("");
+    let allowed=|p:&Value| {
+        let url=gateway::resolved_base_url(p);
+        if target.is_empty(){local_endpoint(&url)}
+        else {p["id"]==target && policy["url"]==url}
+    };
     let providers: Vec<Value> = state
         .store
         .all(crate::kinds::provider::PROVIDER)
         .into_iter()
         .filter(gateway::provider_eligible)
+        .filter(|p|allowed(p))
         .filter(|provider| provider["enabled"] != false)
         .collect();
     if providers.is_empty() {
@@ -148,6 +184,7 @@ fn resolve_route(state: &AppState, request: &CompletionRequest) -> Result<gatewa
             .unwrap_or("");
         let complexity = crate::engine::router::classify(input, 0, request.messages.len());
         let auto = crate::engine::router::select_provider_for_modality(state, complexity, false)
+            .filter(|p|allowed(p) && p["enabled"]!=false && gateway::provider_eligible(p))
             .filter(|provider| {
                 bridge_supported_kind(provider["kind"].as_str().unwrap_or("openai"))
             });
@@ -230,7 +267,7 @@ pub async fn chat_completions(
         "stream": false,
     });
     apply_thinking_options(&route, &mut upstream);
-    let client = match state.provider_http_client(130) {
+    let client = match reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(130)).build() {
         Ok(client) => client,
         Err(_) => return error_json(StatusCode::BAD_GATEWAY, "model_unavailable"),
     };
@@ -573,4 +610,12 @@ mod tests {
         assert_eq!(response.status(), 503);
         assert_eq!(response.json::<Value>().await.unwrap()["error"], "no_model_configured");
     }
+}
+
+#[test]
+fn paired_local_target_is_not_an_arbitrary_provider() {
+    assert!(local_endpoint("http://127.0.0.1:8000/v1"));
+    assert!(!local_endpoint("https://localhost.example.org"));
+    assert!(!local_endpoint("https://localhost@example.org"));
+    assert!(!local_endpoint("https://example.org/v1"));
 }

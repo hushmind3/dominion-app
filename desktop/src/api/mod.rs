@@ -302,6 +302,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/synergy", get(agents::synergy))
         .route("/api/agents/:id/avatar", get(personas::avatar))
         .route("/api/agents/:id", axum::routing::delete(agents::delete_agent))
+        .route("/api/phone-inference",get(engine_chat::phone_route).post(engine_chat::set_phone_route))
         .route("/api/notebook", post(crate::notebook::handle))
         .route("/api/rooms", get(rooms::list).post(rooms::save))
         .route(

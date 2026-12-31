@@ -1,13 +1,13 @@
 import {useState,useEffect} from 'react'
 import {createPortal} from 'react-dom'
-import {post} from '../api'
+import {post,get,type Provider} from '../api'
 import {help,type Scope} from '../notebook'
 import {DialogBackdrop,DialogPanel} from './Dialog'
 
 const core=['MEMORY.md','USER.md','SOUL.md','AGENTS.md','GOALS.md','LEARNING.md']
 const projectFiles=['PROJECT.md','ARCHITECTURE.md','DECISIONS.md','TASKS.md','IDEAS.md']
 type Dashboard={scope:string;learn:boolean;links:{code:string;all:boolean}[];docs:{path:string;rev:number}[];project?:string}
-type Props={scope:Scope;model:string;usage:string}
+type Props={scope:Scope;providers:Provider[];model:string;usage:string}
 const field='w-full rounded-xl border border-divider bg-surface p-2 text-sm'
 const button='rounded-xl border border-divider px-3 py-2 text-xs hover:bg-brand-wash disabled:opacity-50'
 const primary='rounded-xl bg-brand px-4 py-2 font-semibold text-white disabled:opacity-50'
@@ -22,7 +22,8 @@ export function NotebookPanel(props:Props){
  return <><button type="button" className="shrink-0 rounded-lg px-2 py-1 text-xs font-bold hover:bg-brand-wash" title="기억 · 스킬 · 동기화" onClick={()=>setShow(true)}>MD</button>
  {show&&createPortal(<Editor key={JSON.stringify(props.scope)} {...props} close={()=>setShow(false)}/>,document.body)}</>
 }
-function Editor({scope,model,usage,close}:Props&{close:()=>void}){
+function Editor({scope,providers,model,usage,close}:Props&{close:()=>void}){
+ const [phone,setPhone]=useState<string|null>(null)
  const [board,setBoard]=useState<Dashboard>(),[tab,setTab]=useState(0),[busy,setBusy]=useState(false),[status,setStatus]=useState('')
  const [path,setPath]=useState('MEMORY.md'),[draft,setDraft]=useState(''),[orig,setOrig]=useState(''),[rev,setRev]=useState(0)
  const [name,setName]=useState(''),[project,setProject]=useState(''),[code,setCode]=useState(''),[password,setPassword]=useState('')
@@ -38,6 +39,7 @@ function Editor({scope,model,usage,close}:Props&{close:()=>void}){
   const row=await call<{text:string;rev:number}|null>('read',{path:p})
   setPath(p);setDraft(row?.text||'');setOrig(row?.text||'');setRev(row?.rev||0)
  }
+ useEffect(()=>{void get<{provider:string}>('/api/phone-inference').then(x=>setPhone(x.provider??'')).catch(()=>setPhone(null))},[])
  useEffect(()=>{void run(async()=>{await refresh();await read('MEMORY.md')})},[])
  const choose=(p:string)=>{if(safe())void run(()=>read(p))}
  const save=()=>run(async()=>{
@@ -102,6 +104,17 @@ function Editor({scope,model,usage,close}:Props&{close:()=>void}){
  {tab===2&&<>
  <h3 className="font-bold">추론 경로</h3><p className="break-words">{model}</p>
  <p>모델을 변경해도 이 공간의 문서와 공유 설정은 유지됩니다.</p><p>{usage}</p>
+ <hr/><h3 className="font-bold">연결된 모든 휴대폰의 PC 추론 경로</h3>
+ <p>기본값은 이 PC의 로컬 서버입니다. 외부 제공자를 지정하면 휴대폰 요청이 해당 계정으로 전달되며 요금이 발생할 수 있습니다. Android의 별도 클라우드 전환 설정은 유지됩니다.</p>
+ <select className={field} disabled={phone===null} value={phone??''} aria-label="휴대폰 추론 경로" onChange={e=>{
+  const provider=e.target.value
+  if(provider&&!confirm('연결된 모든 휴대폰에 이 제공자 사용을 허용할까요?'))return
+  void run(async()=>{await post('/api/phone-inference',{provider});setPhone(provider);setStatus('휴대폰 추론 경로를 저장했습니다.')})
+ }}>
+ <option value="">PC 로컬 서버만 자동 선택</option>
+ {phone&&!providers.some(p=>p.id===phone)&&<option value={phone}>연결 불가 · 다시 선택하세요</option>}
+ {providers.filter(p=>p.enabled&&!['cli','codex','anthropic'].includes(p.kind)).map(p=><option key={p.id} value={p.id}>{p.name} · {p.model}</option>)}
+ </select>
  <hr/><h3 className="font-bold">검증된 업무에서 학습</h3>
  <p>기억 기능이 켜진 업무에서 첫 성공을 확인하면 완료한 도구의 순서를 LEARNING.md와 스킬로 저장합니다. 도구 입력과 결과 원문은 제외합니다.</p>
  <button className={button} onClick={()=>void run(async()=>{await call('learning',{enabled:!board?.learn});await refresh()})}>{board?.learn?'업무 학습 끄기':'업무 학습 켜기'}</button></>}

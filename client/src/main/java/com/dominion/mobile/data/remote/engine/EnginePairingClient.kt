@@ -42,6 +42,8 @@ internal interface EngineHttpTransport {
  * is read with a hard byte cap. URLs are always built from an origin that
  * passed [EngineUrlPolicy].
  */
+internal class PcUnreachable(cause: IOException) : IOException("pc_unreachable", cause)
+
 internal class OkHttpEngineTransport : EngineHttpTransport {
     private val baseClient = OkHttpClient.Builder()
         .followRedirects(false)
@@ -74,7 +76,20 @@ internal class OkHttpEngineTransport : EngineHttpTransport {
             else -> throw IllegalArgumentException("method")
         }
         val client = if (readTimeoutMs >= INFERENCE_READ_MS) inferenceClient else baseClient
-        client.newCall(builder.build()).execute().use { response ->
+        val connected = java.util.concurrent.atomic.AtomicBoolean(false)
+        val call = client.newBuilder().addNetworkInterceptor { chain ->
+            connected.set(true)
+            chain.proceed(chain.request())
+        }.build().newCall(builder.build())
+        val result = try { call.execute() } catch (failure: IOException) {
+            if (!connected.get() && !call.isCanceled() &&
+                (failure is java.net.ConnectException || failure is java.net.UnknownHostException ||
+                 failure is java.net.NoRouteToHostException || failure is java.net.SocketTimeoutException)) {
+                throw PcUnreachable(failure)
+            }
+            throw failure
+        }
+        result.use { response ->
             val output = java.io.ByteArrayOutputStream()
             response.body?.byteStream()?.use { input ->
                 val chunk = ByteArray(8192)

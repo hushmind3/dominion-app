@@ -236,8 +236,9 @@ class EngineConnectionRepository(
     }
 
     /** Local inference call. 401 clears the session; every other failure keeps it. */
-    suspend fun complete(request: CloudCompletionRequest): CloudCompletionResponse {
+    suspend fun complete(request: CloudCompletionRequest, expected: EngineSession? = null): CloudCompletionResponse {
         val session = current() ?: throw EngineRequestException(401, "unauthorized")
+        if (expected != null) check(session.token == expected.token && session.origin == expected.origin)
         return try {
             client.complete(session, request)
         } catch (error: EngineRequestException) {

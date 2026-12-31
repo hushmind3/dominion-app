@@ -351,7 +351,9 @@ pub(crate) async fn compile(
         all.truncate(source + 1 + next_owner);
     }
     let query = all[source]["content"].as_str().unwrap_or("");
-    let (prompt, persona_tokens, mut items) = core(state, request, &room, query);
+    let (mut prompt, persona_tokens, mut items) = core(state, request, &room, query);
+    let mut notes = String::new();
+    crate::notebook::inject(state,Some(room_id),None,session_id,query,&mut prompt,&mut notes,&mut items);
     let shared=crate::engine::room_state::conversation_context(state,&room,session_id,source_id,&all[..source]);
     // Provider-visible state is an observation, not a new owner request.
     // The durable room snapshot retains source and receipt IDs; the frame
@@ -386,7 +388,7 @@ pub(crate) async fn compile(
         estimate(&json!(tools).to_string())
     };
     let owner_state_tokens=owner_state.as_ref().map(|message|estimate(&message.to_string())).unwrap_or(0);
-    let fixed_cost = estimate(&prompt) + schema_tokens + owner_state_tokens + shared_tokens + board_tokens;
+    let fixed_cost = estimate(&prompt) + estimate(&notes) + schema_tokens + owner_state_tokens + shared_tokens + board_tokens;
     let previous_owner = all[..source].iter().rposition(|row| row["role"] == "user");
     // Each participant carries its own last visible answer and the owner
     // message it answered, even after other participants have spoken. Read
@@ -703,6 +705,9 @@ pub(crate) async fn compile(
         &rows,
         prefix,
     );
+    if !notes.is_empty() {
+        history.push(json!({"role":"user","_dominion_frame":format!("room-notes:{}",memory::stable_id(&[&notes])),"content":notes}));
+    }
     // The date is current runtime data, not a reason to invalidate the bot's
     // reusable identity prefix at midnight.
     history.push(json!({"role":"user","_dominion_frame":format!("runtime-date:{}",chrono::Local::now().format("%Y-%m-%d")),"content":format!(

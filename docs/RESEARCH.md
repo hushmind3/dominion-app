@@ -1,5 +1,9 @@
 # A-4 연구·검색 기록
 
+## 2026-12-31 통합판 대화 하네스
+
+참고 구현은 [dominion branch1 App.tsx](https://github.com/hushmind3/dominion/blob/branch1/web/src/App.tsx), 같은 경로의 components/WorkspaceShell.tsx와 pages/Chat.tsx이다. 통합판 기준 eb312e1과 화면 전환을 대조하고 그룹 메뉴와 설정 복귀 로직을 선별 적용했다. 별도 외부 SDK나 모델을 도입하지 않았다.
+
 조사일: 2026-12-01 KST (과거 자료는 기존 문서의 날짜/리비전 유지). 출처를 찾은 것, 실제로 읽은 것, 코드를 이식한 것을 구분한다. 새 연구마다 항목 추가.
 
 | 자료 / 정확한 출처 | 확인 범위·라이선스 | 결정 / 적용 위치 |

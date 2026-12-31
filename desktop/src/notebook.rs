@@ -113,6 +113,45 @@ pub async fn handle(
             .get(BOOK, &id)
             .unwrap_or_else(|| json!({"id":id,"docs":{}}))
     };
+    if action == "dashboard" {
+        let b=read();
+        let links:Vec<Value>=state.store.all(GRANT).into_iter()
+            .filter(|g|g["book"]==id && g["enabled"]==true)
+            .map(|g|json!({"code":g["id"],"all":g["allDocs"]==true})).collect();
+        let docs:Vec<Value>=b["docs"].as_object().into_iter().flatten()
+            .map(|(path,row)|json!({"path":path,"rev":row["rev"]})).collect();
+        return Ok(Json(json!({"scope":id,"learn":b["learn"]==true,"links":links,"docs":docs,
+            "project":input["sessionId"].as_str().and_then(|s|b["sessions"][s].as_str())})));
+    }
+    if action == "learning" {
+        let enabled=input["enabled"].as_bool().ok_or_else(||bad("enabled"))?;
+        state.store.mutate_record(BOOK,&id,json!({"id":id,"docs":{}}),|b|{
+            b["learn"]=json!(enabled);
+            Ok(vec![])
+        }).map_err(|e|bad(&e))?;
+        return Ok(Json(json!({"learn":enabled})));
+    }
+    if action=="snapshot" {
+        let book=read();
+        return Ok(Json(json!({"format":"dominion-notes-1","docs":book["docs"]})));
+    }
+    if action=="import" {
+        let docs=input["docs"].as_object().filter(|d|!d.is_empty() && d.len()<=128).ok_or_else(||bad("백업 문서 오류"))?;
+        if input["format"]!="dominion-notes-1" {return Err(bad("백업 형식 오류"))}
+        let mut added=0;
+        state.store.mutate_record(BOOK,&id,json!({"id":id,"docs":{}}),|book|{
+            let mut rows=Vec::new();
+            for (name,item) in docs {
+                if !valid(name) {return Err("허용되지 않은 문서 경로".into())}
+                let body=item["text"].as_str().ok_or("문서 내용 오류")?;
+                if !book["docs"][name].is_null() || body.trim().is_empty(){continue}
+                rows.extend(update(book,name,"set",body,Some(0))?);
+                added+=1;
+            }
+            Ok(rows)
+        }).map_err(|e|bad(&e))?;
+        return Ok(Json(json!({"added":added,"skipped":docs.len()-added})));
+    }
     if action == "project" {
         let session = input["sessionId"]
             .as_str()
@@ -487,4 +526,34 @@ pub async fn paired(
         axum::http::HeaderValue::from_static("no-store"),
     );
     response
+}
+
+// Called only on first verified success. Never retain tool arguments or results.
+pub fn learn_verified(state:&AppState,room:Option<&str>,agent:Option<&str>,run:&str,ops:&[Value])->Result<(),String>{
+    let id=scope(room,agent);
+    if ops.is_empty() || ops.len()>24 || !state.store.get(BOOK,&id).is_some_and(|b| b["learn"]==true) {
+        return Ok(());
+    }
+    let mut names=Vec::new();
+    for op in ops {
+        let Some(name)=op["tool"].as_str() else {return Ok(())};
+        if op["status"]!="completed" || name.is_empty() || name.len()>80 ||
+            !name.bytes().all(|c|c.is_ascii_alphanumeric() || b"._-".contains(&c)) {return Ok(())}
+        names.push(name);
+    }
+    let sequence=names.join(" → ");
+    let key=|s:&str|crate::engine::memory::stable_id(&[s]).bytes()
+        .fold(0u64,|v,c|v.wrapping_mul(131).wrapping_add(c as u64));
+    let path=format!("skills/auto-{:016x}/SKILL.md",key(&sequence));
+    let marker=format!("- [{:016x}] ",key(run));
+    state.store.mutate_record(BOOK,&id,json!({"id":id,"docs":{}}),|book|{
+        let prior=book["docs"]["LEARNING.md"]["text"].as_str().unwrap_or("");
+        if book["learn"]!=true || prior.lines().any(|line|line.starts_with(&marker)) {return Ok(vec![])}
+        let mut rows=update(book,"LEARNING.md","append",&format!("{marker}{sequence}"),None)?;
+        if book["docs"][&path].is_null(){
+            let guide=format!("# 검증된 업무 순서\n{sequence}\n비슷한 요청에서만 참고하고 각 단계의 실행 권한과 결과를 확인하세요. 실패하면 다음 단계를 보류하세요.");
+            rows.extend(update(book,&path,"set",&guide,Some(0))?);
+        }
+        Ok(rows)
+    }).map(|_|())
 }

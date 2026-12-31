@@ -721,6 +721,13 @@ pub(in crate::engine::chat) fn finalize_execution(
         // bank: room speakers and repeat task attempts are not independent
         // evidence for conditional intervention rules.
         if record_success_experience(state, &record, execution_id, task_outcome).is_some() {
+            if let Some(session) = record["sessionId"].as_str().and_then(|sid| state.store.get(crate::kinds::session::SESSION,sid)) {
+                let room = session["roomId"].as_str();
+                let agent = record["agentId"].as_str().or_else(||session["agentId"].as_str());
+                if let Err(error)=crate::notebook::learn_verified(state,room,agent,execution_id,&operations) {
+                    state.store.audit("notebook.learning_skipped",json!({"executionId":execution_id,"error":error}));
+                }
+            }
             let _ = crate::engine::experience::learn_verified_adaptations(state, &record);
             if strategies_enabled {
                 let _ = crate::engine::principle::learn_from_execution(state, &record);

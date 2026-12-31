@@ -1,0 +1,133 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>DOMINION · Portable</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#202d2a;font:15px/1.6 system-ui,sans-serif}button,select,input,textarea{font:inherit;color:inherit;border:1px solid #dde0d9;border-radius:12px;background:white;padding:10px;min-width:0}button,select{cursor:pointer}button:hover{filter:brightness(.94)}button:disabled{opacity:.5}button:focus-visible,input:focus,textarea:focus{outline:2px solid #65ad93}
+main{height:100dvh;display:grid;grid-template-columns:245px minmax(0,1fr)}aside{background:#172f2a;color:#e1eee5;display:flex;flex-direction:column;padding:26px 18px;gap:9px}b.logo{font:700 18px Georgia;letter-spacing:3px;padding:6px 5px 24px;color:#fff4cf}aside button,aside select{background:transparent;color:inherit;border:0;text-align:left}aside option{color:black}aside select{background:#305048}small,#status{font-size:13px;color:#62726b}aside small{color:#adc5bb}aside footer{margin-top:auto;padding:10px}section{display:flex;flex-direction:column;min-height:0;min-width:0}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #dedfd6;padding:18px 5%;gap:8px}h2{margin:0;font-size:20px}article,form{width:min(90%,790px);margin:0 auto}article{overflow:auto;flex:1;padding:20px 3px}form{padding:8px 0 20px}#composer{display:flex;align-items:center;background:white;border-radius:19px;padding:10px;box-shadow:0 4px 20px #2847330c;border:1px solid #dadfd7}#msg{resize:none;flex:1;border:none;outline:none}#send,.accent{background:#19634f;color:white;border:0;font-weight:600;padding:12px 17px}#status{margin:7px 2px;white-space:pre-line}#tools{display:flex;flex-wrap:wrap;gap:6px}#tools button,#tools select,header button{font-size:13px;padding:6px 10px;border-radius:18px}#tools button{background:transparent}#tools select{background:#e1ede5;color:#185541}#intro{margin:5vh auto;max-width:480px;text-align:center}#intro h1{font:34px Georgia;letter-spacing:4px;margin-bottom:8px}#intro p{color:#607369}#faces{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin:26px auto}#faces button{width:30%;padding:8px;border:none;background:#e4e9df}
+.row{display:flex;gap:12px;align-items:flex-start;margin:0 0 18px}.row span{display:grid;place-items:center;border-radius:14px;background:#dce8de;width:40px;height:40px;font-weight:bold;flex-shrink:0}.row:nth-child(3n) span{background:#ece0cd}.row:nth-child(3n+1) span{background:#dfe1ef}.row div{white-space:pre-wrap;overflow-wrap:anywhere}.row b{display:block;font-size:13px;color:#46725f}.mine{margin-left:auto;width:fit-content;max-width:86%;background:#1b5848;color:white;border-radius:16px 16px 3px 16px;padding:10px 16px}.mine b{display:none}
+dialog{width:min(94%,520px);border:0;border-radius:20px;padding:24px;color:inherit}dialog::backdrop{background:#10272180}dialog input,dialog textarea,dialog select{width:100%;margin:6px 0 12px}dialog button{margin:5px 2px}#close{float:right;padding:4px 12px}#alert{color:#a33;white-space:pre-line}label{font-size:14px;display:block}#stop{color:#932f2a}
+@media(max-width:720px){main{display:flex;flex-direction:column}section{flex:1}aside{flex-direction:row;align-items:center;gap:0;padding:7px 6px}aside button,aside select{font-size:13px;padding:8px 6px;white-space:nowrap}aside select{flex:1}aside footer,aside small,b.logo{display:none}header{padding:12px 4%}h2{font-size:17px}article,form{width:93%}#intro{margin:2vh auto}#intro h1{font-size:25px}#faces button{font-size:13px}form{padding-bottom:12px}#tools button,#tools select{font-size:12px;padding:5px 7px}#msg{font-size:16px}}
+</style>
+<main><aside><b class="logo">♜ DOMINION</b><small>대화 공간</small><select id="room" aria-label="대화 공간"></select><button id="notes">기억·스킬</button><button id="connect">모델 연결</button><button id="backup">백업</button><footer><small>PORTABLE　/　01<br>기기 내 저장 · 수동 이전</small></footer></aside>
+<section><header><div><h2 id="title"></h2><small id="route"></small></div><button id="stats">요청 0회</button></header>
+<article id="feed"></article>
+<form id="chat"><div id="tools"><select id="count" aria-label="발언 인원"><option value="1">자동 · 1명</option><option value="3">3명 토론</option><option value="9">전원 1회씩</option></select><button type="button" id="hello">전원 인사</button><button type="button" id="learn">기억하기</button><button type="button" id="stop" hidden>중지</button></div>
+<div id="status" aria-live="polite"></div><div id="composer"><textarea id="msg" rows="2" placeholder="메시지 또는 @이름으로 지목" aria-label="메시지"></textarea><button id="send">전송 ↑</button></div></form></section></main>
+<dialog id="panel"><button id="close">닫기</button><h2 id="heading"></h2><div id="body"></div><div id="alert"></div></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), names=['알베도','데미우르고스','샤르티아','코퀴토스','아우라','마레','세바스','판도라 액터','아인즈'];
+const roles=['총괄 · 결론과 우선순위','전략 · 숨은 비용과 위험','비평 · 맹점과 다른 관점','실행 · 구체적 순서','탐색 · 새로운 선택지','검토 · 놓친 조건','지원 · 사용자 편의','발상 · 과감한 제안','의장 · 의견 종합'];
+const greetings=['주인님, 모두 모였습니다.','오늘은 어떤 작전을 짜볼까요?','주인님, 기다리고 있었사와요.','명령을 기다립니다.','저도 왔어요!','저… 준비됐어요.','편히 말씀하십시오.','무대는 준비됐습니다!','좋다. 회의를 시작하지.'];
+const key='dominion.portable.1', empty=()=>({version:1,rooms:Array.from({length:10},()=>({log:[],docs:['','',''],cursor:0}))});
+let db=empty(),warning='',config=null,busy=false,controller,requests=0,tokens=0,unreported=0,cache=0,cacheReports=0;
+function valid(d){return d?.version===1&&Array.isArray(d.rooms)&&d.rooms.length===10&&d.rooms.every(r=>Number.isSafeInteger(r.cursor)&&r.cursor>=0&&Array.isArray(r.docs)&&r.docs.length===3&&r.docs.every(x=>typeof x==='string'&&x.length<=12000)&&Array.isArray(r.log)&&r.log.every(m=>Number.isInteger(m.who)&&m.who>=-1&&m.who<9&&typeof m.text==='string'&&typeof m.local==='boolean'))}
+try{let raw=localStorage.getItem(key);if(raw){let saved=JSON.parse(raw);if(!valid(saved))throw Error();db=saved}}catch{warning='저장소를 읽지 못했습니다. 임시 모드입니다. 백업 후 닫으세요.'}
+function save(){if(warning)return;try{localStorage.setItem(key,JSON.stringify(db))}catch{warning='저장 공간 부족 또는 접근 제한 · 현재 대화를 파일로 백업하세요.'}}
+const idx=()=>Number($('room').value), room=()=>db.rooms[idx()];
+['그룹 · 9명',...names].forEach((n,i)=>$('room').add(new Option(n,i)));
+function plan(){
+ const q=$('msg').value.trim(), compact=q.toLowerCase().replace(/\s/g,'').replace(/[!.?~！。👋]+$/u,'');
+ const all=['모두인사해','다들인사해','인사해','각자인사해','한명씩인사해','전원인사','전원인사해','다같이인사해','인사한번씩해'].includes(compact);
+ const greet=all||['안녕','안녕하세요','하이','다들안녕','반가워','hi','hello'].includes(compact);
+ const targets=names.map((n,i)=>q.includes('@'+n)?i:-1).filter(i=>i>=0);
+ const ids=idx()?[idx()-1]:targets.length?targets:Array.from({length:all?9:Number($('count').value)},(_,i)=>(room().cursor+i)%9);
+ return {ids,greet,q}
+}
+function preview(note=''){
+ let {ids,greet}=plan();
+ $('status').textContent=[warning,note,note&&!busy?'':greet?'기본 인사문 · '+ids.length+'명 · API 요청 0회':config?ids.length+'명 · 최대 '+ids.length+'회 요청 · 각 답변 최대 384 토큰':'모델 미연결 · 기본 인사와 기억 저장은 오프라인 지원'].filter(Boolean).join('\n');
+ $('stats').textContent='요청 '+requests+'회';
+}
+function row(m){
+ let box=document.createElement('div'),body=document.createElement('div'),b=document.createElement('b');
+ box.className='row'+(m.who<0?' mine':'');
+ if(m.who>=0){let icon=document.createElement('span');icon.textContent=names[m.who][0];box.append(icon);b.textContent=names[m.who]+(m.local?' · 기본 인사':'')}
+ body.append(b,document.createTextNode(m.text));box.append(body);$('feed').append(box)
+}
+function draw(){
+ $('title').textContent=idx()?names[idx()-1]:'나자릭 대분묘';
+ $('route').textContent=(idx()?'개인':'그룹 9명')+' · '+(config?config.model+' / '+new URL(config.url).host:'기기 내 저장');
+ $('hello').hidden=$('count').hidden=!!idx();
+ let f=$('feed');f.replaceChildren();
+ if(!room().log.length){
+ f.innerHTML='<div id="intro"><h1>DOMINION</h1><p></p><div id="faces"></div><small>기억과 스킬은 대화 공간별로 보관합니다.</small></div>';
+ $('intro').querySelector('p').textContent=idx()?roles[idx()-1]:'누구와 이야기할까요?';
+ if(!idx())names.forEach((n,i)=>{let btn=document.createElement('button');btn.textContent=n;btn.title=roles[i];btn.onclick=()=>{$('msg').value+='@'+n+' ';$('msg').focus();preview()};$('faces').append(btn)})
+ }else room().log.slice(-90).forEach(row);
+ f.scrollTop=f.scrollHeight;preview()
+}
+const drafts={};let previous=0;
+$('room').onchange=()=>{drafts[previous]=$('msg').value;previous=idx();$('msg').value=drafts[previous]||'';draw()};
+$('msg').oninput=$('count').onchange=()=>preview();
+$('hello').onclick=()=>{$('msg').value='한 명씩 인사해';preview();$('msg').focus()};
+$('learn').onclick=()=>edit(0,$('msg').value.trim());
+function panel(title,html){$('heading').textContent=title;$('body').innerHTML=html;$('alert').textContent='';$('panel').showModal()}
+$('close').onclick=()=>$('panel').close();
+$('stats').onclick=()=>panel('이번 실행의 사용량','<p>전송 시도 '+requests+'회 · 사용량 미수신 '+unreported+'회</p><p>제공자가 보고한 합계 '+tokens+' 토큰<br>캐시 입력 '+(cacheReports?cache+' 토큰 ('+cacheReports+'건 보고)':'정보 없음')+'</p><small>기본 인사는 모델을 호출하지 않습니다. 새로 열면 집계가 초기화됩니다.</small>');
+function edit(which=0,add=''){
+ panel('기억과 스킬','<p><select id="doc"><option>MEMORY.md</option><option>SOUL.md</option><option>SKILL.md</option></select><textarea id="content" rows="9" maxlength="12000"></textarea><small>현재 대화 공간에만 적용 · 모델 요청에 문서별 앞 800자까지 포함됩니다. 스킬에는 반복할 작업 절차를 적으세요.</small></p><button class="accent" id="write">저장</button><button id="last">최근 답변 추가</button>');
+ let values=room().docs.slice(),i=which;const c=$('content');$('doc').selectedIndex=i;c.value=[values[i],add].filter(Boolean).join('\n');
+ $('doc').onchange=()=>{values[i]=c.value;i=$('doc').selectedIndex;c.value=values[i]};
+ $('last').onclick=()=>{let m=room().log.slice().reverse().find(m=>m.who>=0&&!m.local);if(m)c.value+=(c.value?'\n':'')+m.text;else $('alert').textContent='저장할 모델 답변이 없습니다.'};
+ $('write').onclick=()=>{values[i]=c.value;if(values.some(v=>v.length>12000))return $('alert').textContent='문서당 12,000자까지 저장할 수 있습니다.';room().docs=values;save();$('panel').close();preview('이 공간에 문서를 저장했습니다.')}
+}
+$('notes').onclick=()=>edit();
+const routes=[['DeepSeek','https://api.deepseek.com/chat/completions',''],['OpenRouter','https://openrouter.ai/api/v1/chat/completions',''],['OpenAI','https://api.openai.com/v1/chat/completions',''],['로컬 · OpenAI 호환','http://127.0.0.1:1234/v1/chat/completions',''],['직접 입력','','']];
+$('connect').onclick=()=>{
+ panel('모델 연결','<p><select id="provider" aria-label="제공자"></select><label>요청 주소<input id="endpoint"></label><label>모델 ID<input id="model"></label><label>개인 API 키 · 창을 닫으면 삭제<input id="secret" type="password" autocomplete="off"></label><small>전송 시 이 주소로 현재 방의 문서 일부와 최근 대화가 전달됩니다. 유료 요청이 발생할 수 있습니다. 브라우저 접근을 허용하는 서버만 지원합니다. 자동 전환은 없습니다.</small></p><button id="apply" class="accent">적용</button><button id="off">연결 해제</button>');
+ const p=$('provider');routes.forEach(([n],i)=>p.add(new Option(n,i)));
+ p.onchange=()=>{$('endpoint').value=routes[p.value][1];$('model').value='';$('secret').value='';$('endpoint').readOnly=p.value!=='4'};p.onchange();
+ if(config){p.value=config.p;p.onchange();$('endpoint').value=config.url;$('model').value=config.model}
+ $('apply').onclick=()=>{try{
+ let url=new URL($('endpoint').value),model=$('model').value.trim(),secret=$('secret').value.trim();
+ let loop=['localhost','127.0.0.1','[::1]'].includes(url.hostname);
+ if(url.username||url.password||url.search||url.hash||!(url.protocol==='https:'||loop&&url.protocol==='http:')||!model)throw Error('모델 ID와 HTTPS 주소를 확인하세요. 로컬은 HTTP도 가능합니다.');
+ if(+p.value<3&&!secret)throw Error('개인 키를 입력하세요.');
+ config={url:url.href,model,secret,p:p.value};$('panel').close();draw();preview('설정 적용 · 첫 전송 시 연결 확인')
+ }catch(e){$('alert').textContent=e.message}};
+ $('off').onclick=()=>{config=null;$('panel').close();draw()}
+};
+$('panel').onclose=()=>{if(!$('panel').open)$('body').replaceChildren()};
+$('backup').onclick=()=>{
+ panel('다른 기기로 옮기기','<p>10개 공간의 대화와 문서를 평문 JSON으로 저장합니다. 키와 연결 설정은 제외됩니다. 파일을 안전하게 보관하세요.</p><button id="export" class="accent">백업 다운로드</button><label>백업에서 복원 · 현재 전체 데이터 교체<input id="import" type="file" accept=".json"></label><small>기기 간 자동 동기화는 지원하지 않습니다. 브라우저 데이터를 삭제하거나 파일 위치를 바꾸기 전에 백업하세요.</small>');
+ $('export').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='Dominion-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)};
+ $('import').onchange=async e=>{try{let f=e.target.files[0];if(!f||f.size>25000000)throw Error();let d=JSON.parse(await f.text());if(!valid(d))throw Error();
+ if(!confirm('현재 대화와 문서를 모두 교체할까요? 기존 내용은 사라집니다.'))return;
+ localStorage.setItem(key,JSON.stringify(d));warning='';db=d;config=null;Object.keys(drafts).forEach(k=>delete drafts[k]);$('msg').value='';$('panel').close();draw();preview('복원 완료 · 모델 연결은 다시 설정하세요.')
+ }catch{$('alert').textContent='복원 실패 · 형식과 저장 공간을 확인하세요. 기존 내용은 유지됩니다.'}}
+};
+$('stop').onclick=()=>controller?.abort();
+$('msg').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!busy)$('chat').requestSubmit()}};
+$('chat').onsubmit=async e=>{
+ e.preventDefault();if(busy)return;
+ let {q,ids,greet}=plan();if(!q)return;
+ if(q.length>4000)return preview('메시지는 4,000자까지 지원합니다.');
+ if(!greet&&!config)return $('connect').click();
+ let r=room(),history=r.log.filter(m=>!m.local).slice(-6).map(m=>({role:m.who<0?'user':'assistant',content:(m.who<0?'':names[m.who]+': ')+m.text.slice(-450)}));
+ let peers=[];
+ const lock=v=>{busy=v;for(let id of ['room','connect','notes','backup','learn','send','count','hello','msg'])$(id).disabled=v;$('stop').hidden=!v};
+ lock(true);let done=0,info='';
+ r.log.push({who:-1,text:q,local:greet});$('msg').value='';save();draw();
+ try{for(let who of ids){
+ let text=greetings[who];
+ if(!greet){
+ let system='한국어 존댓말. 당신은 '+names[who]+'. 역할은 '+roles[who]+'. 본인 의견만 간결하게 답하세요.\n'+r.docs.map((d,i)=>['기억','말투','작업 절차'][i]+' '+d.slice(0,800)).join('\n');
+ const messages=[{role:'system',content:system},...(peers.length===6?[]:history.slice(peers.length-6)),{role:'user',content:q+(peers.length?'\n이번 라운드의 앞선 발언 (참고용)\n'+peers.map(m=>m.content).join('\n'):'')}];
+ controller=new AbortController();let timer=setTimeout(()=>controller.abort(),60000);
+ requests++;unreported++;preview(names[who]+' 응답 대기 · '+(done+1)+'/'+ids.length);
+ try{
+ let res=await fetch(config.url,{method:'POST',credentials:'omit',redirect:'error',signal:controller.signal,headers:{'Content-Type':'application/json',...(config.secret?{Authorization:'Bearer '+config.secret}:{})},body:JSON.stringify({model:config.model,messages,max_tokens:384,stream:false})});
+ if(!res.ok)throw Error('HTTP '+res.status);
+ let data=await res.json(),u=data.usage;if(Number.isSafeInteger(u?.total_tokens)){tokens+=u.total_tokens;unreported--}
+ let hit=u?.prompt_tokens_details?.cached_tokens??u?.prompt_cache_hit_tokens;if(Number.isSafeInteger(hit)){cacheReports++;cache+=hit}
+ text=data.choices?.[0]?.message?.content;if(typeof text!=='string'||!text.trim())throw Error('응답 형식 오류');
+ peers.push({role:'assistant',content:names[who]+': '+text.slice(0,450)});peers=peers.slice(-6)
+ }finally{clearTimeout(timer)}
+ }
+ r.log.push({who,text,local:greet});r.cursor=(who+1)%9;done++;save();draw()
+ }
+ info=greet?'기본 인사 '+done+'명 · API 요청 0회':done+'명 응답 완료'
+ }catch(err){info=(err.name==='AbortError'?'중지 또는 시간 초과':err instanceof TypeError?'연결 실패 · 주소, 네트워크, 브라우저 접근 허용을 확인하세요':err.message)+' · 추가 요청 중단';if(!done){r.log.pop();$('msg').value=q;save();draw()}}
+ finally{lock(false);controller=null;preview(info);$('msg').focus()}
+};
+draw();
+</script></html>

@@ -41,7 +41,7 @@ test('cache report weights actual tokens and skips missing or estimated data',as
 })
 test('phone grants stay local to the selected notebook and never enter chat',async()=>{
  const code='0123456789abcdef'
- for(const action of ['link','unlink']){
+ for(const action of ['link','linkall','unlink']){
   const note=parseNote('/md '+action+' '+code)
   const out=await runNote(note,{roomId:'r'},async(url,data)=>{
    assert.equal(url,'/api/notebook')

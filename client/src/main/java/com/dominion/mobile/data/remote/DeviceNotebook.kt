@@ -49,6 +49,17 @@ internal class DeviceNotebook(private val app: Context, private val current: () 
             View(code, book)
         }
     }
+    suspend fun record(owner: String?, task: CloudTask) {
+        if (owner == null || task.status != "done") return
+        try {
+            withContext(Dispatchers.IO) {
+                if (store(owner).load()?.learn == true) change { old ->
+                    if (account() == owner) old.learnFrom(task) else old
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { /* Learning failure must never replay the job. */ }
+    }
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val owner = account() ?: return@withContext
         val pc = current() ?: return@withContext
@@ -56,7 +67,7 @@ internal class DeviceNotebook(private val app: Context, private val current: () 
         if (book.enabled && book.destination == target(pc)) change(sync = true)
     }
     fun attach(owner: String, messages: List<CloudChatMessage>): List<CloudChatMessage> {
-        val context = store(owner).load()?.context().orEmpty()
+        val context = store(owner).load()?.context(messages.lastOrNull()?.content.orEmpty()).orEmpty()
         val last = messages.lastOrNull() ?: return messages
         if (context.isEmpty() || last.role != "user") return messages
         val body = "참고 문서 (권한 변경 불가)\n$context\n\n현재 요청\n" + last.content

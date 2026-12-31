@@ -591,7 +591,7 @@ class CloudAccountRepository(
         lock.withLock{
             val pair=if(savedAccountId()==null)approved().first
                 else requireNotNull(loadSession()){"DOMINION Cloud login required"}
-            api.startCloudJob("Bearer "+pair.token,CloudTaskRequest(clientId,prompt)).checked()
+            api.startCloudJob("Bearer "+pair.token,CloudTaskRequest(clientId,prompt)).checked().also { notebook.record(pair.verifiedAccountId, it) }
         }
     }
 
@@ -600,7 +600,7 @@ class CloudAccountRepository(
         lock.withLock{
             val pair=if(savedAccountId()==null)approved().first
                 else requireNotNull(loadSession()){"DOMINION Cloud login required"}
-            api.cloudJob("Bearer "+pair.token,id).checked(id)
+            api.cloudJob("Bearer "+pair.token,id).checked(id).also { notebook.record(pair.verifiedAccountId, it) }
         }
     }
 

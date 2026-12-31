@@ -43,4 +43,28 @@ class NotebookReplicaTest {
         assertTrue(runCatching { merged.reconnect("third") }.isFailure)
         assertTrue(NotebookReplica(useInChat=true).edit(path,"offline").context().contains("offline"))
     }
+    @Test fun fullSyncUsesDeltasAndPreservesPrivateDocuments() {
+        val doc="projects/앱/ARCHITECTURE.md"
+        val basic=NotebookReplica().edit(doc,"설계").edit("notes/기획.md","초안")
+        assertTrue(basic.request().writes.isEmpty())
+        val full=basic.copy(allDocs=true)
+        assertEquals(2,full.request().version)
+        val merged=full.accept(SyncResponse("room:r",mapOf(doc to PageVersion(1,"설계")),2))
+        assertEquals(1L,merged.request().known[doc])
+        assertEquals("설계",merged.accept(SyncResponse("room:r",emptyMap(),2)).text(doc))
+        assertEquals("초안",merged.edits["notes/기획.md"]?.text)
+        assertFalse(validNote("notes/../x.md"))
+    }
+    @Test fun learnOnlyFromVerifiedSuccessWithoutCopyingPayload() {
+        val raw=CloudTask(java.util.UUID.randomUUID().toString(),"done",1,"private result",
+            evidence=listOf(CloudToolReceipt(1,"web.search","ok",100,"private URL","private content")))
+        val on=NotebookReplica(learn=true,useInChat=true)
+        assertEquals(on,on.learnFrom(raw.copy(status="failed")))
+        assertEquals(on,on.learnFrom(raw.copy(evidence=emptyList())))
+        val done=on.learnFrom(raw)
+        assertEquals(done,done.learnFrom(raw))
+        assertTrue(done.context("검색").contains("web.search"))
+        assertFalse(done.edits.toString().contains("private"))
+        assertFalse(done.context("날씨").contains("web.search"))
+    }
 }

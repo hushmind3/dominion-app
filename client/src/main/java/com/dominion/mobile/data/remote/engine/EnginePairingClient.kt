@@ -273,7 +273,7 @@ class EnginePairingClient internal constructor(
         val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
         require(base == session.origin)
         val result = send("POST", base, "/api/engine/notebook", token = session.token,
-            body = gson.toJson(input), maxBytes = 384 * 1024)
+            body = gson.toJson(input), maxBytes = 1024 * 1024)
         if (result.code != 200) throw EngineRequestException(result.code, "note_sync_failed")
         return gson.fromJson(result.body, SyncResponse::class.java)
     }

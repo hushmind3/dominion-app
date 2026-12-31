@@ -26,6 +26,7 @@ fn valid(path: &str) -> bool {
         || ["MEMORY.md", "GOALS.md", "LEARNING.md"].contains(&path)
         || match path.split('/').collect::<Vec<_>>().as_slice() {
             ["skills", name, "SKILL.md"] => slug(name),
+            ["notes", file] => file.strip_suffix(".md").is_some_and(slug),
             ["projects", name, file] => slug(name) && PROJECT.contains(file),
             _ => false,
         }
@@ -103,7 +104,7 @@ pub async fn handle(
     let action = input["action"].as_str().unwrap_or("");
     let path = input["path"].as_str().unwrap_or("");
     let text = input["text"].as_str().unwrap_or("").trim();
-    if matches!(action, "link" | "unlink") {
+    if matches!(action, "link" | "linkall" | "unlink") {
         return grant(&state, &id, action, text);
     }
     let read = || {
@@ -366,7 +367,7 @@ fn grant(state: &AppState, id: &str, action: &str, code: &str) -> Result<Json<Va
     }
     let code = code.to_ascii_lowercase();
     let _guard = SYNC.lock().map_err(|_| bad("연결 잠금 오류"))?;
-    let on = action == "link";
+    let on = action != "unlink";
     state
         .store
         .mutate_record(GRANT, &code, json!({"id":code,"book":id}), |v| {
@@ -374,11 +375,12 @@ fn grant(state: &AppState, id: &str, action: &str, code: &str) -> Result<Json<Va
                 return Err("다른 공간에 연결된 코드입니다. 휴대폰에서 새 연결을 만드세요.".into());
             }
             v["enabled"] = json!(on);
+            v["allDocs"] = json!(action == "linkall");
             Ok(vec![])
         })
         .map_err(|e| bad(&e))?;
     Ok(Json(
-        json!({"text":if on {"이 공간의 기억·선호·말투·shared 스킬 양방향 동기화 허용"}else{"추가 동기화 차단 · 기기에 저장된 사본은 유지됩니다."}}),
+        json!({"text":if action=="linkall" {"현재 공간의 기존 및 신규 문서 전체 동기화 허용"} else if on {"이 공간의 기억·선호·말투·shared 스킬 양방향 동기화 허용"}else{"추가 동기화 차단 · 기기에 저장된 사본은 유지됩니다."}}),
     ))
 }
 
@@ -388,7 +390,8 @@ fn exchange(state: &AppState, fingerprint: &str, input: Value) -> Result<Json<Va
         .as_str()
         .filter(|x| x.len() == 32 && x.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| bad("nonce"))?;
-    if input["version"] != 1 || fingerprint.len() != 64 {
+    let full = input["version"] == 2;
+    if (!full && input["version"] != 1) || fingerprint.len() != 64 {
         return Err(bad("version"));
     }
     let code = format!(
@@ -402,6 +405,7 @@ fn exchange(state: &AppState, fingerprint: &str, input: Value) -> Result<Json<Va
         .get(GRANT, &code[..16])
         .filter(|v| v["enabled"] == true)
         .ok_or_else(denied)?;
+    if full && g["allDocs"] != true {return Err(denied());}
     let id = g["book"].as_str().ok_or_else(denied)?;
     if let Some(room) = id.strip_prefix("room:") {
         state
@@ -416,7 +420,7 @@ fn exchange(state: &AppState, fingerprint: &str, input: Value) -> Result<Json<Va
             .ok_or_else(denied)?;
     }
     let writes = input["writes"].as_object().ok_or_else(|| bad("writes"))?;
-    if writes.keys().any(|p| !SYNC_PATHS.contains(&p.as_str())) {
+    if writes.len()>128 || writes.keys().any(|p| !valid(p) || (!full && !SYNC_PATHS.contains(&p.as_str()))) {
         return Err(bad("path"));
     }
     let empty = || json!({"id":id,"docs":{}});
@@ -449,6 +453,16 @@ fn exchange(state: &AppState, fingerprint: &str, input: Value) -> Result<Json<Va
             .map_err(|e| bad(&e))?
     };
     let mut docs = json!({});
+    if full {
+        if let Some(rows) = book["docs"].as_object() {
+            for (path,row) in rows {
+                if valid(path) && (writes.contains_key(path) || input["known"][path] != row["rev"]) {
+                    docs[path] = row.clone();
+                }
+            }
+        }
+        return Ok(Json(json!({"version":2,"scope":id,"docs":docs})));
+    }
     for path in SYNC_PATHS {
         let row = &book["docs"][path];
         docs[path] = json!({"rev":row["rev"].as_u64().unwrap_or(0),"text":row["text"].as_str().unwrap_or("")});

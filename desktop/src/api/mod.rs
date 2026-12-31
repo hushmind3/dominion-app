@@ -153,7 +153,7 @@ pub fn router(state: AppState) -> Router {
         // Home-PC engine pairing for dominion-app (docs/TAILSCALE-PLAN.md).
         // Admin routes (approve/devices/code) live only on the loopback admin
         // listener built by engine_pair::admin_router.
-        .route("/api/engine/notebook", post(crate::notebook::paired).layer(axum::extract::DefaultBodyLimit::max(384 * 1024)))
+        .route("/api/engine/notebook", post(crate::notebook::paired).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)))
         .route("/api/pair/start", post(engine_pair::pair_start))
         .route("/api/pair/status", get(engine_pair::pair_status))
         .route("/api/pair/revoke", post(engine_pair::pair_revoke))

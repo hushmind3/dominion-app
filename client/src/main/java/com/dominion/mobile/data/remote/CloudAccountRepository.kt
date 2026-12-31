@@ -219,6 +219,8 @@ data class CloudAccountSnapshot(
     val models: List<CloudModel> = emptyList()
 )
 
+private data class HybridGrant(val binding: String = "")
+
 class CloudAccountRepository(
     context: Context,
     private val engineStore: EngineConnectionStore = EngineConnectionStore(context.applicationContext),
@@ -227,6 +229,31 @@ class CloudAccountRepository(
     private val appContext = context.applicationContext
     private val store = EncryptedRecordStore(appContext, "dominion_cloud_session", MobileSession::class.java)
     private val lock = Mutex()
+    private val hybrid = EncryptedRecordStore(appContext, "dominion_hybrid", HybridGrant::class.java)
+    @Volatile private var offlineBinding: String? = null
+    @Volatile private var retryAfter = 0L
+
+    // Bind consent to this cloud account and this exact pairing. Re-pairing
+    // must never silently give a different PC access to cloud conversations.
+    private fun binding(account: String, token: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest((account + "\u0000" + token).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    fun hybridAvailable() = !cloudSession()?.verifiedAccountId.isNullOrBlank() && engineConnection.current() != null
+    fun hybridEnabled(): Boolean {
+        val account = cloudSession()?.verifiedAccountId ?: return false
+        val pc = engineConnection.current() ?: return false
+        return runCatching { hybrid.load()?.binding == binding(account, pc.token) }.getOrDefault(false)
+    }
+
+    fun setHybrid(enabled: Boolean) {
+        retryAfter = 0L
+        if (!enabled) { hybrid.clear(); return }
+        val account = requireNotNull(cloudSession()?.verifiedAccountId)
+        val pc = requireNotNull(engineConnection.current())
+        hybrid.save(HybridGrant(binding(account, pc.token)))
+    }
     /** Verified account from encrypted mobile session; no network or token is exposed.
      * Local engine mode applies only when there is no cloud session at all:
      * the account id is then "local:<deviceId>" (no hardware identifier). */
@@ -530,6 +557,22 @@ class CloudAccountRepository(
             }
             withSessionToken{token->
                 val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools).validated()
+                val owner = requireNotNull(cloudSession()?.takeIf { it.token == token }?.verifiedAccountId)
+                val pc = engineConnection.current()
+                if (pc != null) {
+                    val key = binding(owner, pc.token)
+                    if (runCatching { hybrid.load()?.binding }.getOrNull() == key &&
+                        (offlineBinding != key || android.os.SystemClock.elapsedRealtime() >= retryAfter)) {
+                        try {
+                            return@withSessionToken engineConnection.complete(request, pc).verified(request.model)
+                        } catch (offline: com.dominion.mobile.data.remote.engine.PcUnreachable) {
+                            // Nothing was sent. Never replay an accepted, timed-out or denied request.
+                            offlineBinding = key
+                            retryAfter = android.os.SystemClock.elapsedRealtime() + 30_000L
+                            check(cloudSession()?.token == token && hybridEnabled())
+                        }
+                    }
+                }
                 api.complete("Bearer "+token,request).verified(request.model)
             }
         }

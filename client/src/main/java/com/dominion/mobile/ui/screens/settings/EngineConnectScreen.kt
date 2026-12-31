@@ -375,6 +375,18 @@ fun EngineConnectScreen(
 
             when (engineState) {
                 is EngineUiState.Connected -> {
+                    if (cloud.hybridAvailable()) {
+                        var hybrid by remember(engineState) { mutableStateOf(cloud.hybridEnabled()) }
+                        Text(tr(lang, "켜면 이 계정의 AI 대화를 연결된 PC로 먼저 보냅니다. 연결되지 않으면 무료 클라우드를 사용하고 30초 뒤 PC를 다시 시도합니다.",
+                            "Send AI chats to this PC first. If unreachable, use free cloud inference and retry the PC after 30 seconds."),
+                            style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                        OutlinedButton(onClick = {
+                            runCatching { cloud.setHybrid(!hybrid); hybrid = cloud.hybridEnabled() }
+                                .onFailure { message = tr(lang, "전환 설정을 저장하지 못했습니다.", "Could not save routing preference.") }
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (hybrid) tr(lang, "PC 우선 끄기", "Disable PC first") else tr(lang, "PC 우선 켜기", "Enable PC first"))
+                        }
+                    }
                     OutlinedButton(onClick = { checkAgain() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text(tr(lang, "연결 확인", "Check connection"))
                     }

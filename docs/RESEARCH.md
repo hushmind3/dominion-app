@@ -1,5 +1,9 @@
 # A-4 연구·검색 기록
 
+## 2026-12-31 · 통합판 후속 설계안
+
+[기기 독립 하네스 설계](./PORTABLE-HARNESS-V2.md) 끝의 공식 자료에 검색 범위와 URL, 버전 및 채택 근거를 모았다. 검색어는 Splash DFlash2 model support, Strata releases, MLX-LM prompt cache, llama.cpp server draft, Tauri updater signature, Android in-app updates 및 dynamic code loading이다. 도미니온 실측과 구분한다.
+
 ## 2026-12-31 통합판 대화 하네스
 
 참고 구현은 [dominion branch1 App.tsx](https://github.com/hushmind3/dominion/blob/branch1/web/src/App.tsx), 같은 경로의 components/WorkspaceShell.tsx와 pages/Chat.tsx이다. 통합판 기준 eb312e1과 화면 전환을 대조하고 그룹 메뉴와 설정 복귀 로직을 선별 적용했다. 별도 외부 SDK나 모델을 도입하지 않았다.

@@ -161,6 +161,7 @@ pub fn router(state: AppState) -> Router {
             post(engine_chat::chat_completions)
                 .layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024)),
         )
+        .route("/v1/identity", get(engine_chat::paired_identity))
         // Pickle-compatible mobile surface (hushmind3/A-4).
         .route("/v1/me", get(mobile::me).patch(mobile::update_me))
         .route("/v1/characters", get(mobile::characters))
@@ -573,7 +574,7 @@ pub(crate) fn is_engine_public_path(path: &str) -> bool {
     matches!(
         path,
         "/api/health" | "/api/pair/start" | "/api/pair/status" | "/api/pair/revoke"
-            | "/v1/chat/completions"
+            | "/v1/chat/completions" | "/v1/identity"
     )
 }
 /// Pairing/admin namespaces must fall through to the router's 404 on the

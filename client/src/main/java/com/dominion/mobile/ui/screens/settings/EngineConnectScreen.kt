@@ -118,6 +118,7 @@ fun EngineConnectScreen(
     var lanEnabled by remember { mutableStateOf(false) }
 
     suspend fun reloadAccount(afterConnect: Boolean) {
+        runCatching { cloud.syncIdentityFromEngine() }
         val accountId = cloud.savedAccountId()
         val changed = withContext(Dispatchers.IO) {
             accountId != null && container.switchCloudAccount(accountId)

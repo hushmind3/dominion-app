@@ -97,6 +97,10 @@ fun DominionAppRoot(vm: AppViewModel) {
         var needsSignIn by remember(cloud){mutableStateOf(false)}
         var signedInAccount by remember(cloud){mutableStateOf(cloud.savedAccountId())}
         var showCloudSignIn by remember(cloud){mutableStateOf(false)}
+        // One automatic PC → phone persona sync; no sync settings or buttons.
+        LaunchedEffect(signedInAccount, cloud) {
+            if (signedInAccount != null) runCatching { cloud.syncIdentityFromEngine() }
+        }
         LaunchedEffect(authLifecycle,cloud,container){
             authLifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
                 while(isActive){

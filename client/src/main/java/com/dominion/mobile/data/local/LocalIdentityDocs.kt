@@ -61,6 +61,16 @@ object LocalIdentityDocs {
         }
     }
 
+    /** Automatic PC → phone persona sync; no user configuration required. */
+    @Synchronized
+    fun syncSoulFromPc(context: Context, soul: String): Boolean {
+        val text = soul.trim()
+        if (text.isEmpty()) return false
+        val next = "# SOUL\n\n" + text.take(limit(SOUL) - 10) + "\n"
+        if (read(context, SOUL).trim() == next.trim()) return false
+        return save(context, SOUL, next)
+    }
+
     /** System-prompt block shared by every inference route (PC, cloud, local). */
     fun promptBlock(context: Context?): String {
         if (context == null) return ""

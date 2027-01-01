@@ -235,6 +235,18 @@ class EngineConnectionRepository(
         }
     }
 
+    /** Best-effort PC SOUL fetch; errors never clear a paired session. */
+    suspend fun identitySoul(): String? {
+        val session = current() ?: return null
+        return try {
+            client.identitySoul(session)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Local inference call. 401 clears the session; every other failure keeps it. */
     suspend fun complete(request: CloudCompletionRequest, expected: EngineSession? = null): CloudCompletionResponse {
         val session = current() ?: throw EngineRequestException(401, "unauthorized")

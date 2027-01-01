@@ -266,6 +266,20 @@ class EnginePairingClient internal constructor(
         if (status != "revoked") throw EngineRequestException(200, "invalid_response")
     }
 
+    /** Pulls the PC owner persona (SOUL) for automatic phone sync. */
+    suspend fun identitySoul(session: EngineSession): String {
+        require(EngineSession.validToken(session.token)) { "invalid_token" }
+        val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
+        require(base == session.origin) { "invalid_origin" }
+        val response = send("GET", base, "/v1/identity", token = session.token)
+        if (response.code == 401) {
+            val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
+            throw EngineRequestException(401, code)
+        }
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        return parseObject(response.body).string("soul") ?: ""
+    }
+
     suspend fun complete(session: EngineSession, request: CloudCompletionRequest): CloudCompletionResponse {
         require(EngineSession.validToken(session.token)) { "invalid_token" }
         val validated = request.validated()

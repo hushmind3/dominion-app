@@ -244,6 +244,15 @@ class CloudAccountRepository(
     fun cloudConfigured(): Boolean =
         !CLOUD_ORIGIN.contains("your-worker") && !CLOUD_ORIGIN.contains("your-subdomain")
 
+    /** Automatic PC SOUL → on-device SOUL.md sync (no user action). */
+    suspend fun syncIdentityFromEngine() {
+        val soul = engineConnection.identitySoul() ?: return
+        if (soul.isBlank()) return
+        withContext(Dispatchers.IO) {
+            com.dominion.mobile.data.local.LocalIdentityDocs.syncSoulFromPc(appContext, soul)
+        }
+    }
+
     fun hybridAvailable() = !cloudSession()?.verifiedAccountId.isNullOrBlank() && engineConnection.current() != null
     fun hybridEnabled(): Boolean {
         val account = cloudSession()?.verifiedAccountId ?: return false

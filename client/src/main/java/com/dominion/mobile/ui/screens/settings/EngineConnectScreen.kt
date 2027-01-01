@@ -463,14 +463,16 @@ fun EngineConnectScreen(
                 Text(message, color = p.danger, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(18.dp))
-            TextButton(onClick = onCloudAccount, enabled = !busy) {
-                Text(tr(lang, "DOMINION Cloud 계정으로 계속하기", "Continue with a DOMINION Cloud account"))
+            if (cloud.cloudConfigured()) {
+                TextButton(onClick = onCloudAccount, enabled = !busy) {
+                    Text(tr(lang, "DOMINION Cloud 계정으로 계속하기", "Continue with a DOMINION Cloud account"))
+                }
+                Text(
+                    tr(lang, "가입 없이 집 PC에 바로 연결할 수 있고, 기존 Cloud 로그인도 그대로 사용할 수 있습니다.",
+                        "Connect straight to your home PC without sign-up, or keep using your existing Cloud sign-in."),
+                    style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
+                )
             }
-            Text(
-                tr(lang, "가입 없이 집 PC에 바로 연결할 수 있고, 기존 Cloud 로그인도 그대로 사용할 수 있습니다.",
-                    "Connect straight to your home PC without sign-up, or keep using your existing Cloud sign-in."),
-                style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
-            )
             Spacer(Modifier.height(16.dp))
         }
     }

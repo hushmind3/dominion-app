@@ -24,7 +24,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
-const val CLOUD_ORIGIN = "https://dominion-cloud.dominion-hushmind.workers.dev"
+const val CLOUD_ORIGIN = "https://your-worker.your-subdomain.workers.dev"
 
 internal object MobileSessionProtocol {
     private val idPattern = Regex("[A-Za-z0-9_-]{43}")
@@ -239,6 +239,10 @@ class CloudAccountRepository(
         java.security.MessageDigest.getInstance("SHA-256")
             .digest((account + "\u0000" + token).toByteArray())
             .joinToString("") { "%02x".format(it) }
+
+    /** Cloud is an optional add-on; unconfigured builds never advertise it. */
+    fun cloudConfigured(): Boolean =
+        !CLOUD_ORIGIN.contains("your-worker") && !CLOUD_ORIGIN.contains("your-subdomain")
 
     fun hybridAvailable() = !cloudSession()?.verifiedAccountId.isNullOrBlank() && engineConnection.current() != null
     fun hybridEnabled(): Boolean {

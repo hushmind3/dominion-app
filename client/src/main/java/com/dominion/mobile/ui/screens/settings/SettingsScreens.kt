@@ -184,7 +184,7 @@ fun SettingsScreen(
                 SettingsRow(
                     title = tr(lang, "집 PC 연결", "Home PC connection"),
                     subtitle = when (val connection = engineState) {
-                        is EngineUiState.Connected -> connection.name + " · " + EngineUrlPolicy.hostOf(connection.origin)
+                        is EngineUiState.Connected -> connection.name
                         else -> tr(lang, "연결 안 됨", "Not connected")
                     },
                     leading = { GlyphIcon(Glyph.GLOBE, p.textPrimary, size = 18.dp) },

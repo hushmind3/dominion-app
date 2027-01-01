@@ -109,13 +109,6 @@ fun EngineConnectScreen(
     var busy by remember { mutableStateOf(false) }
     var pairingJob by remember { mutableStateOf<Job?>(null) }
     var captureTarget by remember { mutableStateOf<CameraCapture.Target?>(null) }
-    var showManual by remember { mutableStateOf(false) }
-    var showAdvanced by remember { mutableStateOf(false) }
-    var manualUrl by remember { mutableStateOf("") }
-    var manualCode by remember { mutableStateOf("") }
-    var advancedUrl by remember { mutableStateOf("") }
-    var advancedToken by remember { mutableStateOf("") }
-    var lanEnabled by remember { mutableStateOf(false) }
 
     suspend fun reloadAccount(afterConnect: Boolean) {
         runCatching { cloud.syncIdentityFromEngine() }
@@ -239,40 +232,6 @@ fun EngineConnectScreen(
         }
     }
 
-    fun pairManualCode() {
-        if (busy) return
-        val origin = runCatching { EngineUrlPolicy.normalize(manualUrl.trim()) }.getOrElse {
-            message = tr(lang, "PC 주소를 확인하세요.", "Check the PC address.")
-            return
-        }
-        val code = manualCode.trim()
-        if (!Regex("^pair_[A-Za-z0-9_-]{43}$").matches(code)) {
-            message = tr(lang, "연결 코드를 확인하세요.", "Check the connection code.")
-            return
-        }
-        val now = System.currentTimeMillis() / 1000
-        startPairing(PairPayload(1, origin, code, now + 300, "집 PC"))
-    }
-
-    fun connectWithToken() {
-        if (busy) return
-        message = ""
-        scope.launch {
-            busy = true
-            try {
-                val ok = repo.connectManual(advancedUrl.trim(), advancedToken.trim(), lanEnabled, allowCustomHttps = true)
-                if (ok) reloadAccount(true)
-                else message = engineErrorText(lang, (repo.state.value as? EngineUiState.Error)?.code.orEmpty())
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                message = engineErrorText(lang, "offline")
-            } finally {
-                busy = false
-            }
-        }
-    }
-
     fun disconnect() {
         if (busy) return
         message = ""
@@ -352,7 +311,6 @@ fun EngineConnectScreen(
                     is EngineUiState.Connected -> {
                         Text(tr(lang, "연결됨", "Connected"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
                         Text(s.name, style = MaterialTheme.typography.bodyMedium, color = p.textPrimary)
-                        Text(EngineUrlPolicy.hostOf(s.origin), style = MaterialTheme.typography.bodySmall, color = p.textTertiary)
                     }
                     is EngineUiState.Pending -> {
                         Text(tr(lang, "승인 대기 중", "Waiting for approval"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
@@ -416,8 +374,8 @@ fun EngineConnectScreen(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        tr(lang, "폰에 Tailscale 앱을 설치·로그인한 뒤 PC 화면의 QR 코드를 스캔하세요. IP 주소 입력은 필요 없습니다.",
-                            "Install and sign in to Tailscale on this phone, then scan the QR code shown on your PC. No IP address needed."),
+                        tr(lang, "폰에 Tailscale 앱을 설치·로그인한 뒤 PC 화면의 QR 코드를 스캔하세요.",
+                            "Install and sign in to Tailscale on this phone, then scan the QR code shown on your PC."),
                         style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
                     )
                 }

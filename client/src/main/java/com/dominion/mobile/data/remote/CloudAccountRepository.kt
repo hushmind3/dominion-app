@@ -550,11 +550,12 @@ class CloudAccountRepository(
      * every completion. Do not perform redundant status/me/catalog requests per
      * model step; refresh/selection still check the real account and model list. */
     suspend fun completeForMobile(model:String,messages:List<CloudChatMessage>,maxTokens:Int=512,nativeTools:List<String>?=null,
-        images:List<String>?=null):CloudCompletion =
+        images:List<String>?=null,identity:String?=null):CloudCompletion =
         withContext(Dispatchers.IO){
             val imagePayloads=images?.takeIf{it.isNotEmpty()}
+            val identityPayload=identity?.takeIf{it.isNotBlank()}
             if(localMode()){
-                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads).validated()
+                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload).validated()
                 return@withContext engineConnection.complete(request).verified(request.model)
             }
             withSessionToken{token->
@@ -564,7 +565,7 @@ class CloudAccountRepository(
                     val key = binding(owner, pc.token)
                     if (runCatching { hybrid.load()?.binding }.getOrNull() == key &&
                         (offlineBinding != key || android.os.SystemClock.elapsedRealtime() >= retryAfter)) {
-                        val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads).validated()
+                        val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload).validated()
                         try {
                             return@withSessionToken engineConnection.complete(request, pc).verified(request.model)
                         } catch (offline: com.dominion.mobile.data.remote.engine.PcUnreachable) {

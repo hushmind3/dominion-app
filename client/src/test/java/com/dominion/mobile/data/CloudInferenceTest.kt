@@ -34,4 +34,10 @@ class CloudInferenceTest {
   assertTrue(inferenceFailureMessage(com.dominion.mobile.data.remote.engine.EngineRequestException(502,"model_unavailable")).contains("모델"))
   assertTrue(inferenceFailureMessage(com.dominion.mobile.data.remote.engine.EngineRequestException(502,"approval_required")).contains("승인"))
  }
+ @Test fun completionIdentityIsBoundedMarkdown(){
+  val base=listOf(CloudChatMessage("user","hi"))
+  CloudCompletionRequest("dominion/free-auto",base,identity="# SOUL\n존댓말").validated()
+  assertTrue(runCatching{CloudCompletionRequest("dominion/free-auto",base,identity="x".repeat(4001)).validated()}.isFailure)
+  assertTrue(runCatching{CloudCompletionRequest("dominion/free-auto",base,identity="   ").validated()}.isFailure)
+ }
 }

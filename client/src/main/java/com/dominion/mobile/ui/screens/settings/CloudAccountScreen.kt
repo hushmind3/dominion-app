@@ -209,25 +209,21 @@ fun CloudAccountScreen(vm:AppViewModel,onBack:()->Unit,autoGoogle:Boolean=false,
             Text(tr(lang,"당신의 곁에, 또 하나의 나","Another you, always beside you"),
                 style=MaterialTheme.typography.titleMedium,textAlign=TextAlign.Center,color=p.textPrimary)
             Spacer(Modifier.height(28.dp))
-            LoginButton(label=tr(lang,"카카오로 계속하기","Continue with Kakao"),badge="K",
-                background=SocialLoginColors.kakao,
-                foreground=SocialLoginColors.onKakao,
-                enabled=!busy,onClick={browserLogin("kakao")})
-            LoginButton(label=tr(lang,"네이버로 계속하기","Continue with Naver"),badge="N",
-                background=SocialLoginColors.naver,
-                foreground=SocialLoginColors.onNaver,
-                enabled=!busy,onClick={browserLogin("naver")})
             LoginButton(label=tr(lang,"Google로 계속하기","Continue with Google"),badge="G",
                 background=SocialLoginColors.google,
                 foreground=SocialLoginColors.onGoogle,
                 border=p.border,enabled=!busy,onClick={google()})
-            LoginButton(label=tr(lang,"Apple로 계속하기","Continue with Apple"),badge="A",
+            if(providersLoaded&&"kakao" in socialProviders)LoginButton(label=tr(lang,"카카오로 계속하기","Continue with Kakao"),badge="K",
+                background=SocialLoginColors.kakao,
+                foreground=SocialLoginColors.onKakao,
+                enabled=!busy,onClick={browserLogin("kakao")})
+            if(providersLoaded&&"naver" in socialProviders)LoginButton(label=tr(lang,"네이버로 계속하기","Continue with Naver"),badge="N",
+                background=SocialLoginColors.naver,
+                foreground=SocialLoginColors.onNaver,
+                enabled=!busy,onClick={browserLogin("naver")})
+            if(providersLoaded&&"apple" in socialProviders)LoginButton(label=tr(lang,"Apple로 계속하기","Continue with Apple"),badge="A",
                 background=p.actionPrimary,foreground=p.onActionPrimary,
                 enabled=!busy,onClick={browserLogin("apple")})
-            if(providersLoaded&&setOf("kakao","naver","apple").any{it !in socialProviders})Text(
-                tr(lang,"일부 로그인은 서비스 연결 준비 중입니다.",
-                    "Some sign-in methods are being connected."),
-                style=MaterialTheme.typography.bodySmall,color=p.textSecondary)
             if(busy){
                 Spacer(Modifier.height(12.dp))
                 LinearProgressIndicator(Modifier.fillMaxWidth())

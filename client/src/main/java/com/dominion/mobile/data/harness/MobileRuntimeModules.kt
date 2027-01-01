@@ -64,10 +64,10 @@ class MobileRuntimeModules(
 
     internal suspend fun complete(cloud: CloudAccountRepository, model: String,
         messages: List<CloudChatMessage>, maxTokens: Int = 512, nativeTools: List<String>? = null,
-        images: List<String>? = null): CloudCompletion {
+        images: List<String>? = null, identity: String? = null): CloudCompletion {
         val request = CloudCompletionRequest(model, messages, max_tokens = maxTokens, native_tools = nativeTools,
-            images = images?.takeIf { it.isNotEmpty() }).validated()
-        val answer = if (inference == null) cloud.completeForMobile(model, messages, maxTokens, nativeTools, images)
+            images = images?.takeIf { it.isNotEmpty() }, identity = identity?.takeIf { it.isNotBlank() }).validated()
+        val answer = if (inference == null) cloud.completeForMobile(model, messages, maxTokens, nativeTools, images, identity)
             else {
                 val account = requireNotNull(cloud.savedAccountId())
                 inference.complete(request).also { check(cloud.savedAccountId() == account) }

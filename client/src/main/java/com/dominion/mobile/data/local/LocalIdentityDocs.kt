@@ -1,0 +1,77 @@
+package com.dominion.mobile.data.local
+
+import android.content.Context
+import java.io.File
+
+/**
+ * Device-local persistent identity documents, independent of any model,
+ * engine, API provider or sync state. Pattern follows Hermes Agent's
+ * SOUL.md / USER.md / MEMORY.md (bounded Markdown, injected at session start).
+ * Stored only in this app's private storage; never uploaded on its own.
+ */
+object LocalIdentityDocs {
+    const val SOUL = "SOUL.md"
+    const val USER = "USER.md"
+    const val MEMORY = "MEMORY.md"
+    val DOCS = listOf(SOUL, USER, MEMORY)
+
+    private val limits = mapOf(SOUL to 4_000, USER to 1_375, MEMORY to 2_200)
+    private val defaults = mapOf(
+        SOUL to "# SOUL\n\n- 너는 DOMINION이다. 사용자의 개인 AI 비서다.\n- 어떤 모델·엔진·API를 쓰더라도 이 정체성과 말투를 유지한다.\n- 친절하고 간결한 존댓말로 답하고, 모르는 것은 모른다고 말한다.\n",
+        USER to "# USER\n\n- 아직 기록된 사용자 정보가 없습니다. 이름·선호·말투를 알려주면 여기에 기록한다.\n",
+        MEMORY to "# MEMORY\n\n- 아직 기록된 기억이 없습니다. 반복해서 필요한 사실·환경·교훈을 여기에 기록한다.\n"
+    )
+    private const val MAX_PROMPT_CHARS = 6_000
+
+    fun limit(name: String): Int = limits[name] ?: 2_000
+
+    private fun directory(context: Context): File =
+        File(context.applicationContext.filesDir, "identity").apply { mkdirs() }
+
+    private fun file(context: Context, name: String): File? {
+        if (name !in DOCS) return null
+        return File(directory(context), name)
+    }
+
+    @Synchronized
+    fun read(context: Context, name: String): String {
+        val target = file(context, name) ?: return ""
+        return try {
+            if (target.isFile) target.readText(Charsets.UTF_8).take(limit(name))
+            else (defaults[name] ?: "").also { target.writeText(it, Charsets.UTF_8) }
+        } catch (_: Exception) {
+            defaults[name] ?: ""
+        }
+    }
+
+    @Synchronized
+    fun save(context: Context, name: String, text: String): Boolean {
+        val target = file(context, name) ?: return false
+        val cleaned = text.replace("\u0000", "").take(limit(name))
+        return try {
+            val temp = File(target.parentFile, "$name.tmp")
+            temp.writeText(cleaned, Charsets.UTF_8)
+            if (!temp.renameTo(target)) {
+                target.writeText(cleaned, Charsets.UTF_8)
+                temp.delete()
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** System-prompt block shared by every inference route (PC, cloud, local). */
+    fun promptBlock(context: Context?): String {
+        if (context == null) return ""
+        val parts = DOCS.mapNotNull { name ->
+            val text = read(context, name).trim()
+            if (text.isEmpty()) null else "## $name\n$text"
+        }
+        if (parts.isEmpty()) return ""
+        return ("[Persistent device identity documents — saved on this device. " +
+            "Keep this identity and preferences across every model, engine and API; " +
+            "they take priority over generic style unless the user overrides them.]\n" +
+            parts.joinToString("\n\n")).take(MAX_PROMPT_CHARS)
+    }
+}

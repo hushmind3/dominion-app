@@ -101,6 +101,9 @@ fun MemoriesScreen(
     var showAdd by remember { mutableStateOf(false) }
     var selectedCharacter by remember { mutableStateOf(state.myCharacter()?.id ?: state.characters.firstOrNull()?.id) }
     var deleteTarget by remember { mutableStateOf<String?>(null) }
+    var editingIdentity by remember { mutableStateOf<String?>(null) }
+    var identityDraft by remember { mutableStateOf("") }
+    val identityContext = LocalContext.current
     val filtered = state.memories.filter { it.text.contains(query, true) }
     val syncStatus by vm.memoryStatus.collectAsStateWithLifecycle()
     LaunchedEffect(vm) { vm.refreshMemories() }
@@ -135,6 +138,29 @@ fun MemoriesScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = p.textSecondary
                         )
+                    }
+                }
+            }
+            item {
+                Column(
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp)).background(p.card)
+                        .border(0.5.dp, p.hairline, RoundedCornerShape(18.dp)).padding(14.dp)
+                ) {
+                    Text(tr(lang, "정체성 문서 (이 기기에 저장)", "Identity documents (saved on this device)"), style = MaterialTheme.typography.titleSmall, color = p.textPrimary)
+                    Spacer(Modifier.height(4.dp))
+                    Text(tr(lang, "SOUL.md · USER.md · MEMORY.md는 어떤 모델·엔진·API를 써도 항상 적용됩니다. 연동 없이도 이 기기에 남습니다.", "SOUL.md, USER.md and MEMORY.md apply to every model, engine and API and stay on this device even without sync."), style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                    Spacer(Modifier.height(6.dp))
+                    com.dominion.mobile.data.local.LocalIdentityDocs.DOCS.forEach { name ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(name, style = MaterialTheme.typography.labelLarge, color = p.textPrimary)
+                                Text("${com.dominion.mobile.data.local.LocalIdentityDocs.read(identityContext, name).length} / ${com.dominion.mobile.data.local.LocalIdentityDocs.limit(name)}", style = MaterialTheme.typography.bodySmall, color = p.textTertiary)
+                            }
+                            TextButton(onClick = { editingIdentity = name; identityDraft = com.dominion.mobile.data.local.LocalIdentityDocs.read(identityContext, name) }) {
+                                Text(tr(lang, "편집", "Edit"))
+                            }
+                        }
                     }
                 }
             }
@@ -239,6 +265,24 @@ fun MemoriesScreen(
                 )
             }
         }
+    }
+
+    editingIdentity?.let { name ->
+        TextPromptDialog(
+            title = name,
+            label = "Markdown",
+            initial = identityDraft,
+            confirmLabel = tr(lang, "저장", "Save"),
+            singleLine = false,
+            onConfirm = { text ->
+                if (com.dominion.mobile.data.local.LocalIdentityDocs.save(identityContext, name, text)) {
+                    editingIdentity = null
+                } else {
+                    android.widget.Toast.makeText(identityContext, "저장하지 못했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { editingIdentity = null }
+        )
     }
 
     deleteTarget?.let { id ->

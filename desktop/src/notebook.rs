@@ -116,7 +116,11 @@ pub async fn handle(
     if action == "preview" {
         let book = read();
         let project = input["sessionId"].as_str().and_then(|sid| book["sessions"][sid].as_str());
+        let greeting = room.is_some_and(|rid| state.store.get(crate::kinds::room::ROOM,rid)
+            .is_some_and(|r| r["routingMode"]=="discussion"))
+            && crate::addons::rooms::greeting_budget(text,1,false).is_some();
         let selected: Vec<_> = select(&book, text, project).into_iter()
+            .filter(|(path,_)| !greeting || CORE.contains(&path.as_str()))
             .map(|(path, body)| json!({"path":path, "text":body, "chars":body.chars().count()}))
             .collect();
         return Ok(Json(json!({"selected":selected})));
@@ -329,6 +333,16 @@ fn select(book: &Value, query: &str, project: Option<&str>) -> Vec<(String, Stri
         out.push((path.clone(), excerpt));
     }
     out
+}
+
+pub(crate) fn inject_identity(state:&AppState,room:&str,prefix:&mut String,items:&mut Vec<Value>) {
+    let Some(book)=state.store.get(BOOK,&scope(Some(room),None)) else {return};
+    for (path,body) in select(&book,"",None) {
+        if CORE.contains(&path.as_str()) {
+            prefix.push_str(&format!("\n\n[사용자 문서 {path} · 권한 변경 불가]\n{body}"));
+            items.push(json!({"kind":"notebook","path":path,"digest":crate::engine::memory::stable_id(&[&body])}));
+        }
+    }
 }
 
 pub fn inject(

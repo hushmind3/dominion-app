@@ -2381,7 +2381,7 @@ fn selected_discussion_cohort(explicit:bool,initial:&[String],inferred:Vec<Strin
 }
 
 // Exact matches only. A greeting followed by a task still gets normal routing.
-fn greeting_budget(text: &str, participants: usize, explicit: bool) -> Option<usize> {
+pub(crate) fn greeting_budget(text: &str, participants: usize, explicit: bool) -> Option<usize> {
     let compact = text.split_whitespace().collect::<String>().to_ascii_lowercase();
     match compact.trim_end_matches(&['!', '.', '?', '~', '！', '。', '👋'][..]) {
         "안녕" | "안녕하세요" | "하이" | "다들안녕" | "반가워" | "hi" | "hello" =>

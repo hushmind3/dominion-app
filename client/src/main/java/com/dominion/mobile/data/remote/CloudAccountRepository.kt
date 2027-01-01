@@ -24,7 +24,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
-const val CLOUD_ORIGIN = "https://your-worker.your-subdomain.workers.dev"
+const val CLOUD_ORIGIN = "https://dominion-cloud.dominion-hushmind.workers.dev"
 
 internal object MobileSessionProtocol {
     private val idPattern = Regex("[A-Za-z0-9_-]{43}")

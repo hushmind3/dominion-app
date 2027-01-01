@@ -2,6 +2,8 @@
 
 [![첫선 Verified Debut](https://cheotseon.com/expo/verified/entry-my82u2cf-023e0.svg)](https://cheotseon.com/expo/cert/CS-R1-E1408) [![선봄 출품작 · Exhibited on SEONBOM](https://seonbom.com/badge/personal-ai-assistant-invite-c-br3hy.svg)](https://seonbom.com/b/personal-ai-assistant-invite-c-br3hy?f=badge)
 
+<p align="center"><img src="docs/images/dominion-architecture.png" alt="DOMINION Architecture — Your AI. Your Choice." width="760" /></p>
+
 DOMINION의 **출시·검증용 한 세트 저장소**다. PC 본체(`desktop/`, Rust + Tauri, v0.4.8)와 Android 앱(`client/`, Kotlin·Jetpack Compose), 그리고 둘을 잇는 서버 구성요소(`cloud-relay/`, `phone-bridge/`, `voice-agent/`)를 한 곳에 둔다.
 
 > 인프라 ID는 플레이스홀더로 치환됨 — 직접 배포 시 본인 Cloudflare/LiveKit 값 입력.

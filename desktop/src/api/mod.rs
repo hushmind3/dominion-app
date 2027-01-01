@@ -159,7 +159,7 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/v1/chat/completions",
             post(engine_chat::chat_completions)
-                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+                .layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024)),
         )
         // Pickle-compatible mobile surface (hushmind3/A-4).
         .route("/v1/me", get(mobile::me).patch(mobile::update_me))

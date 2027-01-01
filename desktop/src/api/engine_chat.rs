@@ -47,6 +47,30 @@ struct CompletionRequest {
     model: String,
     messages: Vec<Value>,
     max_tokens: u64,
+    /// Optional phone-attached images as `data:image/(jpeg|png|webp);base64,…`
+    /// URLs. Applied to the last user message as OpenAI-compatible content
+    /// parts and only routed to a vision-declared provider/model.
+    images: Vec<String>,
+    /// Bounded device-local identity Markdown (SOUL.md/USER.md/MEMORY.md).
+    /// Carried into the PC harness or the raw completion so persona persists
+    /// regardless of which engine/model handles the request.
+    identity: Option<String>,
+}
+
+fn valid_image_data_url(value: &str) -> bool {
+    const PREFIXES: [&str; 3] = [
+        "data:image/jpeg;base64,",
+        "data:image/png;base64,",
+        "data:image/webp;base64,",
+    ];
+    let Some(payload) = PREFIXES.iter().find_map(|prefix| value.strip_prefix(prefix)) else {
+        return false;
+    };
+    !payload.is_empty()
+        && payload.len() <= 4_000_000
+        && payload
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
 }
 
 fn validate_request(body: &Value) -> Result<CompletionRequest, String> {
@@ -115,10 +139,48 @@ fn validate_request(body: &Value) -> Result<CompletionRequest, String> {
     {
         return Err("messages".into());
     }
+    let images = match object.get("images") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(value) => {
+            let list = value.as_array().ok_or("images")?;
+            if list.is_empty() || list.len() > 4 {
+                return Err("images".into());
+            }
+            let mut total = 0usize;
+            let mut cleaned = Vec::with_capacity(list.len());
+            for item in list {
+                let url = item
+                    .as_str()
+                    .filter(|value| valid_image_data_url(value))
+                    .ok_or("images")?;
+                total += url.len();
+                if total > 8_000_000 {
+                    return Err("images".into());
+                }
+                cleaned.push(url.to_string());
+            }
+            cleaned
+        }
+    };
+    let identity = match object.get("identity") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let text = value.as_str().ok_or("identity")?.trim();
+            if text.is_empty() {
+                None
+            } else if text.chars().count() > 4_000 {
+                return Err("identity".into());
+            } else {
+                Some(text.to_string())
+            }
+        }
+    };
     Ok(CompletionRequest {
         model,
         messages: cleaned,
         max_tokens,
+        images,
+        identity,
     })
 }
 
@@ -127,6 +189,48 @@ fn validate_request(body: &Value) -> Result<CompletionRequest, String> {
 /// / desktop-chat features; the phone gets an honest "model_unavailable".
 fn bridge_supported_kind(kind: &str) -> bool {
     !matches!(kind, "cli" | "anthropic" | "codex")
+}
+
+fn vision_route_capable(provider: &Value, model: &str) -> bool {
+    bridge_supported_kind(provider["kind"].as_str().unwrap_or("openai"))
+        && !model.trim().is_empty()
+        && gateway::require_vision(provider, model, true).is_ok()
+}
+
+/// A provider can declare a vision model in `modelCapabilities` (or
+/// `endpointModelCapabilities`) without making it the provider-wide default.
+/// Auto image turns select the first declared vision model deterministically.
+fn declared_vision_route(state: &AppState, providers: &[Value]) -> Option<gateway::Route> {
+    let mut ordered: Vec<(String, &Value)> = providers
+        .iter()
+        .filter_map(|provider| Some((provider["id"].as_str()?.to_string(), provider)))
+        .collect();
+    ordered.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, provider) in ordered {
+        let mut models: Vec<String> = provider
+            .get("modelCapabilities")
+            .and_then(Value::as_object)
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default();
+        if let Some(endpoints) = provider
+            .get("endpointModelCapabilities")
+            .and_then(Value::as_object)
+        {
+            for inner in endpoints.values().filter_map(Value::as_object) {
+                models.extend(inner.keys().cloned());
+            }
+        }
+        models.sort();
+        models.dedup();
+        for model in models {
+            if valid_model_id(&model) && vision_route_capable(provider, &model) {
+                if let Ok(route) = gateway::route_from_provider(state, provider, Some(&model)) {
+                    return Some(route);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn resolve_route(state: &AppState, request: &CompletionRequest) -> Result<gateway::Route, String> {
@@ -140,6 +244,7 @@ fn resolve_route(state: &AppState, request: &CompletionRequest) -> Result<gatewa
     if providers.is_empty() {
         return Err("no_model_configured".into());
     }
+    let has_images = !request.images.is_empty();
     if request.model == "dominion/free-auto" {
         let input = request
             .messages
@@ -147,6 +252,13 @@ fn resolve_route(state: &AppState, request: &CompletionRequest) -> Result<gatewa
             .and_then(|message| message["content"].as_str())
             .unwrap_or("");
         let complexity = crate::engine::router::classify(input, 0, request.messages.len());
+        if has_images {
+            let auto = crate::engine::router::select_provider_for_modality(state, complexity, true)
+                .and_then(|provider| gateway::route_from_provider(state, &provider, None).ok());
+            return auto
+                .or_else(|| declared_vision_route(state, &providers))
+                .ok_or_else(|| "vision_unavailable".to_string());
+        }
         let auto = crate::engine::router::select_provider_for_modality(state, complexity, false)
             .filter(|provider| {
                 bridge_supported_kind(provider["kind"].as_str().unwrap_or("openai"))
@@ -159,6 +271,27 @@ fn resolve_route(state: &AppState, request: &CompletionRequest) -> Result<gatewa
             })
             .ok_or("provider_unsupported")?;
         return gateway::route_from_provider(state, &selected, None);
+    }
+    if has_images {
+        // An explicit image model must be vision-declared; never silently swap
+        // the requested model for a different one.
+        if let Some(provider) = providers.iter().find(|provider| {
+            provider["model"].as_str() == Some(request.model.as_str())
+                && vision_route_capable(provider, &request.model)
+        }) {
+            return gateway::route_from_provider(state, provider, Some(&request.model));
+        }
+        if let Some(provider) = providers.iter().find(|provider| {
+            provider["model"]
+                .as_str()
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+                .is_none()
+                && vision_route_capable(provider, &request.model)
+        }) {
+            return gateway::route_from_provider(state, provider, Some(&request.model));
+        }
+        return Err("vision_unavailable".into());
     }
     // Explicit model: prefer the provider that already serves that model.
     if let Some(provider) = providers.iter().find(|provider| {
@@ -181,6 +314,205 @@ fn resolve_route(state: &AppState, request: &CompletionRequest) -> Result<gatewa
         })
         .ok_or("model_not_configured")?;
     gateway::route_from_provider(state, provider, Some(&request.model))
+}
+
+fn attach_device_identity(mut messages: Vec<Value>, identity: Option<&str>) -> Vec<Value> {
+    let Some(identity) = identity.map(str::trim).filter(|text| !text.is_empty()) else {
+        return messages;
+    };
+    if let Some(first) = messages
+        .first_mut()
+        .filter(|message| message["role"] == "system")
+    {
+        let existing = first["content"].as_str().unwrap_or("");
+        // The phone's own system prompt already carries these documents.
+        if existing.contains(identity) {
+            return messages;
+        }
+        first["content"] = json!(format!(
+            "{existing}\n\n[Device identity documents — persistent across models/engines/APIs]\n{identity}"
+        ));
+    } else {
+        messages.insert(
+            0,
+            json!({
+                "role": "system",
+                "content": format!("[Device identity documents — persistent across models/engines/APIs]\n{identity}")
+            }),
+        );
+    }
+    messages
+}
+
+fn attach_pc_identity_context(mut messages: Vec<Value>, context: Option<&str>) -> Vec<Value> {
+    let Some(context) = context.filter(|text| !text.is_empty()) else {
+        return messages;
+    };
+    if let Some(first) = messages
+        .first_mut()
+        .filter(|message| message["role"] == "system")
+    {
+        let existing = first["content"].as_str().unwrap_or("");
+        first["content"] = json!(format!("{existing}\n\n{context}"));
+    } else {
+        messages.insert(0, json!({"role": "system", "content": context}));
+    }
+    messages
+}
+
+/// Phone-attached images are applied to the final user message as standard
+/// OpenAI-compatible multimodal content parts. Text-only turns stay strings.
+fn attach_images(mut messages: Vec<Value>, images: &[String]) -> Vec<Value> {
+    if images.is_empty() {
+        return messages;
+    }
+    if let Some(last) = messages
+        .iter_mut()
+        .rev()
+        .find(|message| message["role"] == "user")
+    {
+        let text = last["content"].as_str().unwrap_or("").to_string();
+        let mut parts = vec![json!({"type": "text", "text": text})];
+        for url in images {
+            parts.push(json!({"type": "image_url", "image_url": {"url": url}}));
+        }
+        last["content"] = Value::Array(parts);
+    }
+    messages
+}
+
+const HARNESS_TIMEOUT: Duration = Duration::from_secs(110);
+
+fn ensure_mobile_session(state: &AppState, device: &Value) -> String {
+    let device_id = device["device_id"].as_str().unwrap_or("device");
+    let session_id = format!("mobile-{device_id}");
+    let name = device["device_name"]
+        .as_str()
+        .unwrap_or("기기")
+        .chars()
+        .take(40)
+        .collect::<String>();
+    state.store.put_if_absent(
+        crate::kinds::session::SESSION,
+        &json!({
+            "id": session_id,
+            "title": format!("휴대폰 · {name}"),
+            "agentId": null,
+            "providerId": null,
+            "model": null,
+            "archived": false,
+        }),
+    );
+    session_id
+}
+
+/// Text turns from a paired phone run through the owner's PC chat harness:
+/// the same session engine, memory/living documents, skills and PC tools /
+/// MCP / API connectors as the PC web chat. The conversation is stored in a
+/// per-device PC session named `휴대폰 · <device>`, so the PC UI can see it.
+/// Image turns keep the vision completion bridge; gated tool approvals are
+/// not silently auto-approved from the phone.
+async fn harness_completion(
+    state: &AppState,
+    device: &mut Value,
+    request: &CompletionRequest,
+) -> Response {
+    let query = request
+        .messages
+        .last()
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or("")
+        .to_string();
+    let session_id = ensure_mobile_session(state, device);
+    let mut input = json!({
+        "sessionId": session_id,
+        "clientTurnId": uuid::Uuid::new_v4().to_string(),
+        "input": query,
+        "interactionMode": "auto",
+        "toolsEnabled": true,
+        "toolsExecutionEnabled": true,
+        "autoLearning": false,
+        "reasoningLanguage": "ko",
+    });
+    // Device-local identity Markdown (SOUL/USER/MEMORY) travels with the
+    // request so the PC harness keeps the phone's persona as well.
+    if let Some(identity) = &request.identity {
+        input["systemOverride"] = json!(identity);
+    }
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let run_state = state.clone();
+    tokio::spawn(async move {
+        crate::engine::chat::run_with_http_epoch(run_state, input, sender, None).await;
+    });
+    let collected = tokio::time::timeout(HARNESS_TIMEOUT, async {
+        let mut text = String::new();
+        let mut error: Option<String> = None;
+        let mut approval = false;
+        let mut message_id: Option<String> = None;
+        while let Some(event) = receiver.recv().await {
+            match event["type"].as_str() {
+                Some("text") => text.push_str(event["text"].as_str().unwrap_or("")),
+                Some("assistant_saved") => {
+                    message_id = event["messageId"].as_str().map(str::to_string);
+                }
+                Some("approval") => {
+                    approval = true;
+                    break;
+                }
+                Some("error") => {
+                    error = Some(event["message"].as_str().unwrap_or("").to_string());
+                }
+                Some("done") => break,
+                _ => {}
+            }
+        }
+        (text, error, approval, message_id)
+    })
+    .await;
+    let Ok((mut text, error, approval, message_id)) = collected else {
+        state.cancel_session(&session_id);
+        return error_json(StatusCode::GATEWAY_TIMEOUT, "timeout");
+    };
+    if approval {
+        state.cancel_session(&session_id);
+        return error_json(StatusCode::BAD_GATEWAY, "approval_required");
+    }
+    if let Some(message) = error {
+        let code = if message.contains("제공자") || message.contains("모델") {
+            "model_unavailable"
+        } else {
+            "harness_error"
+        };
+        return error_json(StatusCode::BAD_GATEWAY, code);
+    }
+    let messages = state.store.try_messages(&session_id).unwrap_or_default();
+    let saved = message_id
+        .as_deref()
+        .and_then(|id| messages.iter().find(|message| message["id"].as_str() == Some(id)));
+    if text.trim().is_empty() {
+        text = saved
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or("")
+            .to_string();
+    }
+    if text.trim().is_empty() {
+        return error_json(StatusCode::BAD_GATEWAY, "empty_response");
+    }
+    let actual_model = saved
+        .and_then(|message| message["model"].as_str())
+        .filter(|model| valid_model_id(model))
+        .unwrap_or("dominion/free-auto")
+        .to_string();
+    let id = message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    touch_device(state, device);
+    json_response(
+        StatusCode::OK,
+        json!({
+            "id": id,
+            "model": actual_model,
+            "choices": [{"message": {"role": "assistant", "content": text}}],
+        }),
+    )
 }
 
 fn apply_thinking_options(route: &gateway::Route, body: &mut Value) {
@@ -219,13 +551,35 @@ pub async fn chat_completions(
                 "provider_unsupported" | "model_not_configured" => {
                     error_json(StatusCode::BAD_GATEWAY, "model_unavailable")
                 }
+                "vision_unavailable" => {
+                    error_json(StatusCode::BAD_GATEWAY, "vision_unavailable")
+                }
                 _ => error_json(StatusCode::SERVICE_UNAVAILABLE, "no_model_configured"),
             }
         }
     };
+    // Text turns on auto route use the owner's full PC harness (tools, MCP,
+    // API connectors, memory, skills, persisted PC transcript). Explicit
+    // models and image turns keep the direct completion/vision bridge below.
+    if request.model == "dominion/free-auto" && request.images.is_empty() {
+        return harness_completion(&state, &mut device, &request).await;
+    }
+    // A paired phone talks to the owner's PC, so its completions carry the
+    // same persistent identity (owner instructions, owner profile, scoped
+    // memory / living documents and relevant skills) as private PC chat.
+    let device_id = device["device_id"].as_str().unwrap_or("");
+    let query = request
+        .messages
+        .last()
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or("");
+    let identity_context = crate::engine::chat::paired_device_context(&state, device_id, query);
+    let messages = attach_pc_identity_context(request.messages, identity_context.as_deref());
+    let messages = attach_device_identity(messages, request.identity.as_deref());
+    let messages = attach_images(messages, &request.images);
     let mut upstream = json!({
         "model": route.model,
-        "messages": request.messages,
+        "messages": messages,
         "max_tokens": request.max_tokens,
         "stream": false,
     });
@@ -410,6 +764,16 @@ mod tests {
             json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "x".repeat(16001)}]}),
             json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "가".repeat(9000)}]}),
             json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "hi"}], "native_tools": ["Tools-Bad"]}),
+            json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "hi"}], "images": []}),
+            json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "hi"}], "images": ["https://example.com/a.png"]}),
+            json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "hi"}], "images": ["data:image/svg+xml;base64,PHN2Zz4="]}),
+            json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "hi"}], "images": ["data:image/png;base64,not base64!"]}),
+            json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "hi"}], "identity": "x".repeat(4001)}),
+            json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "hi"}], "identity": 123}),
+            json!({"model": "dominion/free-auto", "messages": [{"role": "user", "content": "hi"}], "images": [
+                "data:image/png;base64,aGVsbG8=", "data:image/png;base64,aGVsbG8=", "data:image/png;base64,aGVsbG8=",
+                "data:image/png;base64,aGVsbG8=", "data:image/png;base64,aGVsbG8="
+            ]}),
         ] {
             assert!(validate_request(&bad).is_err(), "{bad}");
         }
@@ -419,6 +783,103 @@ mod tests {
             "native_tools": ["web.search", "calendar.read"]
         });
         assert!(validate_request(&with_tools).is_ok());
+        let with_image = json!({
+            "model": "dominion/free-auto",
+            "messages": [{"role": "user", "content": "이 스크린샷 설명해줘"}],
+            "images": ["data:image/jpeg;base64,aGVsbG8="]
+        });
+        let parsed = validate_request(&with_image).unwrap();
+        assert_eq!(parsed.images.len(), 1);
+        let with_identity = json!({
+            "model": "dominion/free-auto",
+            "messages": [{"role": "user", "content": "hi"}],
+            "identity": "# SOUL\n- 항상 존댓말"
+        });
+        assert_eq!(
+            validate_request(&with_identity).unwrap().identity.as_deref(),
+            Some("# SOUL\n- 항상 존댓말")
+        );
+    }
+
+    #[tokio::test]
+    async fn phone_image_completion_requires_declared_vision_and_forwards_image_parts() {
+        let state = test_state();
+        let reply = json!({
+            "id": "chatcmpl-img", "model": "mock/vision-a",
+            "choices": [{"message": {"role": "assistant", "content": "이미지는 테스트 이미지입니다."}}]
+        });
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let captured = seen.clone();
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let captured = captured.clone();
+                let reply = reply.clone();
+                async move {
+                    captured.lock().unwrap().push(body);
+                    Json(reply)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        // A fixed-model provider without a declared vision capability.
+        add_provider(&state, &format!("http://127.0.0.1:{port}"));
+        let token = issue_device(&state);
+        let public = spawn_public(&state).await;
+        let http = reqwest::Client::new();
+        // Larger than the old 64 KiB body cap: phone screenshots exceed it.
+        let big_image = format!("data:image/png;base64,{}", "A".repeat(100_000));
+        let image_body = json!({
+            "model": "dominion/free-auto",
+            "messages": [{"role": "user", "content": "이 스크린샷 설명해줘"}],
+            "images": [big_image.clone()]
+        });
+        let no_vision = http
+            .post(format!("{public}/v1/chat/completions"))
+            .bearer_auth(&token)
+            .json(&image_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(no_vision.status(), 502);
+        assert_eq!(no_vision.json::<Value>().await.unwrap()["error"], "vision_unavailable");
+        assert_eq!(seen.lock().unwrap().len(), 0);
+
+        // Declared vision model on a provider with no fixed model (Cloudflare
+        // style): auto image turns select it without changing text routing.
+        state
+            .store
+            .put(
+                crate::kinds::provider::PROVIDER,
+                &json!({
+                    "id": "p2", "name": "Mock Vision", "kind": "openai", "baseUrl": format!("http://127.0.0.1:{port}"),
+                    "enabled": true, "local": true,
+                    "modelCapabilities": {"mock/vision-a": {"vision": true}}
+                }),
+            )
+            .unwrap();
+        state.save_secret("provider:p2", "sk-test-secret");
+        let ok = http
+            .post(format!("{public}/v1/chat/completions"))
+            .bearer_auth(&token)
+            .json(&image_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), 200);
+        let captured = seen.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert_eq!(captured[0]["model"], "mock/vision-a");
+        let messages = captured[0]["messages"].as_array().unwrap();
+        let content = messages.last().unwrap()["content"].as_array().unwrap();
+        assert_eq!(content[0]["type"], "text");
+        assert_eq!(content[0]["text"], "이 스크린샷 설명해줘");
+        assert_eq!(content[1]["type"], "image_url");
+        assert_eq!(content[1]["image_url"]["url"], big_image);
     }
 
     #[tokio::test]
@@ -436,7 +897,7 @@ mod tests {
         let public = spawn_public(&state).await;
         let http = reqwest::Client::new();
         let body = json!({
-            "model": "dominion/free-auto",
+            "model": "mock/model-a",
             "messages": [{"role": "user", "content": "안녕"}],
             "max_tokens": 512, "stream": false
         });
@@ -518,6 +979,114 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paired_phone_completion_carries_pc_identity_memory_and_skills() {
+        let state = test_state();
+        state
+            .store
+            .put(
+                crate::kinds::infrastructure::ASSISTANT_SETTINGS,
+                &json!({
+                    "id": "global", "enabled": true,
+                    "instructions": "항상 존댓말로 짧게 답하고 이름은 도미니언이다."
+                }),
+            )
+            .unwrap();
+        state
+            .store
+            .put(
+                crate::kinds::memory::MEMORY,
+                &json!({
+                    "id": "mem-orion", "text": "오리온 프로젝트 예약금은 0원(무료)이다.",
+                    "scope": "global", "partitionKey": "local", "source": "user", "type": "fact",
+                    "importance": 0.9, "createdAt": "2027-01-02T00:00:00+00:00"
+                }),
+            )
+            .unwrap();
+        state
+            .store
+            .put(
+                crate::kinds::agent::SKILL,
+                &json!({
+                    "id": "skill-orion", "name": "오리온 보고 규칙",
+                    "description": "오리온 프로젝트 보고 양식",
+                    "instructions": "오리온 보고는 마지막 줄에 ORION-OK 를 붙인다.",
+                    "enabled": true, "status": "active", "scope": "global",
+                    "updatedAt": "2027-01-02T00:00:00+00:00"
+                }),
+            )
+            .unwrap();
+        let reply = json!({
+            "id": "chatcmpl-2", "model": "mock/model-a",
+            "choices": [{"message": {"role": "assistant", "content": "예약금은 0원입니다."}}]
+        });
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let captured = seen.clone();
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let captured = captured.clone();
+                let reply = reply.clone();
+                async move {
+                    captured.lock().unwrap().push(body);
+                    Json(reply)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        add_provider(&state, &format!("http://127.0.0.1:{port}"));
+        let token = issue_device(&state);
+        let public = spawn_public(&state).await;
+        let http = reqwest::Client::new();
+
+        let with_system = http
+            .post(format!("{public}/v1/chat/completions"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "model": "mock/model-a",
+                "messages": [
+                    {"role": "system", "content": "휴대폰 로컬 페르소나"},
+                    {"role": "user", "content": "orion 문서 기억나? 예약금이랑 오리온 스킬도 알려줘"}
+                ]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(with_system.status(), 200);
+
+        // No phone system message: the identity context becomes the system message.
+        let without_system = http
+            .post(format!("{public}/v1/chat/completions"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "model": "mock/model-a",
+                "messages": [{"role": "user", "content": "orion 예약금 기억나?"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(without_system.status(), 200);
+
+        let captured = seen.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        let messages = captured[0]["messages"].as_array().unwrap();
+        assert_eq!(messages[0]["role"], "system");
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.contains("휴대폰 로컬 페르소나"));
+        assert!(system.contains("항상 존댓말로 짧게 답하고 이름은 도미니언이다."));
+        assert!(system.contains("예약금은 0원(무료)이다."));
+        assert!(system.contains("ORION-OK"));
+        assert_eq!(messages.last().unwrap()["role"], "user");
+        let second = captured[1]["messages"].as_array().unwrap();
+        assert_eq!(second.len(), 2);
+        assert_eq!(second[0]["role"], "system");
+        assert!(second[0]["content"].as_str().unwrap().contains("예약금은 0원(무료)이다."));
+    }
+
+    #[tokio::test]
     async fn upstream_failure_is_reported_without_leaking_provider_details() {
         let state = test_state();
         let reply = json!({"error": "boom", "detail": "sk-test-secret leaked"});
@@ -541,7 +1110,7 @@ mod tests {
             .post(format!("{public}/v1/chat/completions"))
             .bearer_auth(&token)
             .json(&json!({
-                "model": "dominion/free-auto",
+                "model": "mock/model-a",
                 "messages": [{"role": "user", "content": "hi"}]
             }))
             .send()
@@ -552,6 +1121,80 @@ mod tests {
         assert!(text.contains("model_unavailable"));
         assert!(!text.contains("sk-test-secret"));
         assert!(!text.contains("boom"));
+    }
+
+    #[tokio::test]
+    async fn phone_text_free_auto_runs_pc_harness_and_persists_device_session() {
+        let state = test_state();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let captured = seen.clone();
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let captured = captured.clone();
+                async move {
+                    use axum::response::IntoResponse;
+                    let stream = body["stream"].as_bool().unwrap_or(false);
+                    captured.lock().unwrap().push(body);
+                    if stream {
+                        let chunk = json!({
+                            "id": "chatcmpl-harness", "model": "mock/model-a",
+                            "choices": [{"delta": {"content": "하네스 응답입니다."}}]
+                        });
+                        let sse = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+                        ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response()
+                    } else {
+                        Json(json!({
+                            "id": "chatcmpl-harness",
+                            "model": "mock/model-a",
+                            "choices": [{"message": {"role": "assistant", "content": "하네스 응답입니다."}}]
+                        }))
+                        .into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        add_provider(&state, &format!("http://127.0.0.1:{port}"));
+        let token = issue_device(&state);
+        let public = spawn_public(&state).await;
+        let http = reqwest::Client::new();
+        let response = http
+            .post(format!("{public}/v1/chat/completions"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "model": "dominion/free-auto",
+                "messages": [{"role": "user", "content": "PC 작업공간 파일 목록 알려줘"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body_text = response.text().await.unwrap();
+        assert_eq!(status, 200, "{body_text}");
+        let answer: Value = serde_json::from_str(&body_text).unwrap();
+        assert_eq!(answer["choices"][0]["message"]["role"], "assistant");
+        assert_eq!(answer["choices"][0]["message"]["content"], "하네스 응답입니다.");
+        let session = state
+            .store
+            .get(crate::kinds::session::SESSION, "mobile-device-1")
+            .expect("device session");
+        assert_eq!(session["title"], "휴대폰 · phone");
+        let messages = state.store.messages("mobile-device-1");
+        assert!(messages.iter().any(|message| message["role"] == "user"
+            && message["content"].as_str().is_some_and(|text| text.contains("PC 작업공간"))));
+        assert!(messages.iter().any(|message| message["role"] == "assistant"
+            && message["content"].as_str().is_some_and(|text| text.contains("하네스 응답"))));
+        // The harness turn went through the PC chat engine (not the raw bridge).
+        let captured = seen.lock().unwrap();
+        assert!(!captured.is_empty());
+        let first = captured[0].to_string();
+        assert!(first.contains("PC 작업공간 파일 목록 알려줘"), "{}", first.chars().take(300).collect::<String>());
+        assert!(first.contains("tools") || first.contains("workspace_list"));
     }
 
     #[tokio::test]

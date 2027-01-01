@@ -116,11 +116,15 @@ class EngineConnectionRepository(
             _state.value = EngineUiState.Error("invalid_input", "invalid_input")
             return@withLock false
         }
-        val origin = try {
+        val tailscaleOrigin = try {
             EngineUrlPolicy.normalize(payload.url)
         } catch (error: IllegalArgumentException) {
             _state.value = EngineUiState.Error("invalid_input", "invalid_input")
             return@withLock false
+        }
+        val lanOrigin = payload.lanUrl?.let { raw ->
+            runCatching { EngineUrlPolicy.normalize(raw, lanEnabled = true) }.getOrNull()
+                ?.takeIf { it == raw && it.startsWith("http://") }
         }
         if (payload.exp <= nowSeconds()) {
             _state.value = EngineUiState.Error("code_expired", "code_expired")
@@ -128,7 +132,33 @@ class EngineConnectionRepository(
         }
         _state.value = EngineUiState.Checking
         try {
-            val start = client.startPair(origin, payload, storage.deviceId(), name, appVersion)
+            // Prefer same-Wi-Fi LAN (no Tailscale app needed), fall back to ts.net.
+            val candidates = buildList {
+                if (lanOrigin != null) add(lanOrigin to "lan")
+                add(tailscaleOrigin to "tailscale")
+            }
+            var origin: String? = null
+            var tier = "tailscale"
+            var start: PairStartResponse? = null
+            for ((candidate, candidateTier) in candidates) {
+                try {
+                    start = client.startPair(candidate, payload, storage.deviceId(), name, appVersion)
+                    origin = candidate
+                    tier = candidateTier
+                    break
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: EngineRequestException) {
+                    _state.value = EngineUiState.Error(error.code, error.code)
+                    return@withLock false
+                } catch (_: IOException) {
+                    start = null
+                }
+            }
+            if (start == null || origin == null) {
+                _state.value = EngineUiState.Error("offline", "offline")
+                return@withLock false
+            }
             _state.value = EngineUiState.Pending(start.requestId, payload.name, payload.exp)
             var issuedToken: String? = null
             var lastTransient: IOException? = null
@@ -164,7 +194,7 @@ class EngineConnectionRepository(
             // best-effort: token delivery already succeeded, so keep the QR name.
             var finalName = payload.name
             try {
-                val health = client.health(origin, token)
+                val health = client.health(origin, token, lanEnabled = tier == "lan")
                 if (health.authenticated) finalName = health.name
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -176,7 +206,7 @@ class EngineConnectionRepository(
                 name = finalName,
                 token = token,
                 deviceId = storage.deviceId(),
-                tier = "tailscale",
+                tier = tier,
                 pairedAt = nowSeconds()
             ).validated()
             storage.save(session)

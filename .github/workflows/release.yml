@@ -12,6 +12,7 @@ on:
 
 jobs:
   build:
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +70,14 @@ jobs:
         with:
           node-version: '24'
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: pc-check-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            pc-check-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml') }}-
       - name: Check notebook commands
         run: node --experimental-strip-types --test desktop/web/tests/notebook.test.mjs
       - name: Check PC notebook, group budgets and model switching

@@ -263,6 +263,8 @@ fn tool_match(sequence: &str, query: &str) -> bool {
         ("calendar", &["일정", "캘린더"]),
         ("mail", &["메일", "이메일"]),
         ("github", &["깃허브", "커밋", "저장소"]),
+        ("workspace_read", &["파일 읽", "파일 열", "파일 내용"]),
+        ("workspace_write", &["파일 저장", "파일 작성"]),
         ("read_file", &["파일 읽", "파일 열", "파일 내용"]),
         ("write_file", &["파일 저장", "파일 작성"]),
     ].iter().any(|(tool, words)| lower.contains(*tool) && words.iter().any(|w| query.contains(*w)))
@@ -360,6 +362,60 @@ pub fn inject(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn pc_loopback_reopens_skills_and_isolates_group_context() {
+        use crate::{config::Config, db::Store, vault::Vault};
+        let root = std::env::temp_dir().join(format!("dominion-notebook-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for first in [true, false] {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let config = Config {port, data_dir:root.clone(), web_dir:root.join("web"), workspace:root.clone()};
+            let state = AppState::new(config.clone(), Store::open(&config.db_path()).unwrap(), Vault::open(&config.key_path()));
+            let router = crate::api::router(state.clone());
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let origin = format!("http://127.0.0.1:{port}");
+            let send = |body: Value| client.post(format!("{origin}/api/notebook"))
+                .header("origin", origin.as_str())
+                .header("x-dominion-token",std::env::var("DOMINION_ADMIN_TOKEN").unwrap_or_default())
+                .json(&body).send();
+            if first {
+                state.store.put(crate::kinds::room::ROOM,&json!({"id":"demo","name":"회의실"})).unwrap();
+                for body in [
+                    json!({"action":"set","path":"MEMORY.md","text":"개인 전용"}),
+                    json!({"action":"set","roomId":"demo","path":"skills/보고/SKILL.md","text":"출처와 날짜 대조"}),
+                    json!({"action":"learning","roomId":"demo","enabled":true})
+                ] {
+                    send(body).await.unwrap().error_for_status().unwrap();
+                }
+                let ops=[json!({"tool":"web_search","status":"completed","input":"비공개 인자"})];
+                for _ in 0..2 {
+                    learn_verified(&state,Some("demo"),None,"job-1",&ops).unwrap();
+                }
+            }
+            let data:Value=send(json!({"roomId":"demo","action":"preview","text":"검색해서 보고해줘"}))
+                .await.unwrap().error_for_status().unwrap().json().await.unwrap();
+            let mut prefix=String::new();
+            let mut suffix=String::new();
+            let mut items=vec![];
+            inject(&state,Some("demo"),None,"room:demo","검색해서 보고해줘",&mut prefix,&mut suffix,&mut items);
+            let selected=data["selected"].as_array().unwrap();
+            assert_eq!(selected.len(),items.len());
+            for (expected,item) in selected.iter().zip(items.iter()) {
+                assert_eq!(expected["path"],item["path"]);
+            }
+            assert!(suffix.contains("출처와 날짜 대조") && suffix.contains("web_search"));
+            assert!(!suffix.contains("개인 전용") && !suffix.contains("비공개 인자"));
+            let learning:Value=send(json!({"roomId":"demo","action":"read","path":"LEARNING.md"}))
+                .await.unwrap().error_for_status().unwrap().json().await.unwrap();
+            assert_eq!(learning["rev"],1);
+            server.abort();
+            let _ = server.await;
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn isolated_revisions_and_duplicates() {
         assert_ne!(scope(None, Some("x")), scope(Some("x"), None));

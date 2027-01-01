@@ -5,6 +5,9 @@ internal fun inferenceFailureMessage(error:Throwable):String = when(error){
         "vision_unavailable" -> "집 PC에 이미지 인식 모델이 설정되지 않았습니다. PC의 모델 관리에서 이미지 지원 모델을 확인해 주세요."
         "model_unavailable", "no_model_configured", "model_not_configured" -> "집 PC에서 요청한 모델을 사용할 수 없습니다. PC의 모델 설정을 확인해 주세요."
         "rate_limited" -> "요청이 많습니다. 잠시 후 다시 시도해 주세요."
+        "approval_required" -> "PC 승인이 필요한 작업입니다. PC 화면에서 승인한 뒤 다시 요청해 주세요."
+        "timeout" -> "집 PC 작업이 오래 걸려 중단되었습니다. PC에서 작업이 끝났는지 확인해 주세요."
+        "harness_error", "empty_response" -> "집 PC의 도구 실행에 실패했습니다. 다시 시도해 주세요."
         "revoked", "unauthorized" -> "집 PC 연결이 해제되었습니다. 다시 페어링해 주세요."
         else -> "집 PC가 요청을 처리하지 못했습니다. 다시 시도해 주세요."
     }

@@ -32,5 +32,6 @@ class CloudInferenceTest {
   assertTrue(runCatching{ok.copy(images=List(5){"data:image/png;base64,aGVsbG8="}).validated()}.isFailure)
   assertTrue(inferenceFailureMessage(com.dominion.mobile.data.remote.engine.EngineRequestException(502,"vision_unavailable")).contains("이미지 인식"))
   assertTrue(inferenceFailureMessage(com.dominion.mobile.data.remote.engine.EngineRequestException(502,"model_unavailable")).contains("모델"))
+  assertTrue(inferenceFailureMessage(com.dominion.mobile.data.remote.engine.EngineRequestException(502,"approval_required")).contains("승인"))
  }
 }

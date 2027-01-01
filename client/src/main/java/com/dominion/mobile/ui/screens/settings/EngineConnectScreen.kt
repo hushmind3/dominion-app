@@ -414,48 +414,12 @@ fun EngineConnectScreen(
                     OutlinedButton(onClick = { photo.launch("image/*") }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text(tr(lang, "사진에서 QR 읽기", "Read QR from photo"))
                     }
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(onClick = { showManual = !showManual }, enabled = !busy) {
-                        Text(tr(lang, "주소 직접 입력", "Enter address manually"))
-                    }
-                    if (showManual) {
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AppTextField(manualUrl, { manualUrl = it.take(200) }, label = tr(lang, "PC 주소", "PC address"), placeholder = "https://…ts.net")
-                            AppTextField(manualCode, { manualCode = it.take(80) }, label = tr(lang, "연결 코드", "Connection code"), placeholder = "pair_…")
-                            Button(
-                                onClick = { pairManualCode() },
-                                enabled = !busy && manualUrl.isNotBlank() && manualCode.isNotBlank(),
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text(tr(lang, "코드로 연결", "Connect with code")) }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(onClick = { showAdvanced = !showAdvanced }, enabled = !busy) {
-                        Text(tr(lang, "고급 연결", "Advanced connection"))
-                    }
-                    if (showAdvanced) {
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                tr(lang, "PC에서 발급한 기기 토큰을 사용합니다. PC 관리 화면에서 주소와 토큰을 준비하세요.",
-                                    "Use a device token issued on your PC. Copy the address and token from the PC's management screen."),
-                                style = MaterialTheme.typography.bodySmall, color = p.textTertiary
-                            )
-                            AppTextField(advancedUrl, { advancedUrl = it.take(200) }, label = tr(lang, "PC 주소", "PC address"), placeholder = "https://…ts.net")
-                            AppTextField(advancedToken, { advancedToken = it.take(80) }, label = tr(lang, "기기 토큰", "Device token"), isPassword = true)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Switch(checked = lanEnabled, onCheckedChange = { lanEnabled = it }, enabled = !busy)
-                                Text(
-                                    tr(lang, "같은 네트워크의 사설 주소 허용", "Allow a private LAN address"),
-                                    style = MaterialTheme.typography.bodySmall, color = p.textSecondary, modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Button(
-                                onClick = { connectWithToken() },
-                                enabled = !busy && advancedUrl.isNotBlank() && advancedToken.isNotBlank(),
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text(tr(lang, "연결", "Connect")) }
-                        }
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        tr(lang, "폰에 Tailscale 앱을 설치·로그인한 뒤 PC 화면의 QR 코드를 스캔하세요. IP 주소 입력은 필요 없습니다.",
+                            "Install and sign in to Tailscale on this phone, then scan the QR code shown on your PC. No IP address needed."),
+                        style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
+                    )
                 }
             }
 

@@ -351,6 +351,37 @@ pub(crate) async fn compile(
         all.truncate(source + 1 + next_owner);
     }
     let query = all[source]["content"].as_str().unwrap_or("");
+    // A standalone greeting needs identity and the current owner message only.
+    // Preserve normal retrieval for attachments, tools, and mixed requests.
+    if tools.is_empty() && !request.tools_enabled && request.attachment_ids.is_empty()
+        && strategies.is_empty() && request.system_override.is_none()
+        && all[source]["metadata"]["attachments"].as_array().is_none_or(Vec::is_empty)
+        && room["routingMode"] == "discussion"
+        && crate::addons::rooms::greeting_budget(query, 1, false).is_some()
+    {
+        let (mut prompt, persona_tokens, mut items) = core(state, request, &room, query);
+        crate::notebook::inject_identity(state,room_id,&mut prompt,&mut items);
+        let history = context::render_history(state, session_id, request.agent_id.as_deref(),
+            &all[source..=source], vec![]);
+        let mut messages = vec![json!({"role":"system","content":prompt})];
+        messages.extend(history.clone());
+        let total = input_estimate(&messages, tools);
+        let target = room["contextBudgetTokens"].as_u64().unwrap_or(2000) as usize;
+        let accounting = json!({
+            "estimated":true,"estimator":"ascii-four-unicode-one-v1","contextModelCalls":0,
+            "targetInputTokens":target,"requiredInputTokens":total,"requiredOverBudget":total>target,
+            "personaTokens":persona_tokens,"memoryTokens":0,"ownerStateTokens":0,
+            "sharedStateTokens":0,"boardTokens":0,"historyTokens":estimate(&json!(history).to_string()),
+            "systemTokens":estimate(&prompt).saturating_sub(persona_tokens),
+            "toolSchemaTokens":0,"totalInputTokens":total,"selectedMessageIds":[source_id],
+            "availableMessages":all.len(),"greetingOnly":true
+        });
+        items.push(json!({"kind":"system_prompt_final","chars":prompt.chars().count(),"digest":memory::stable_id(&[&prompt])}));
+        items.push(json!({"kind":"room_context","selection":"greeting-only","accounting":accounting}));
+        let watermark = memory::stable_id(&[&json!(items).to_string()]);
+        return Ok(Compiled {system:PromptContext {prompt,dynamic_context:String::new(),
+            items,memory_watermark:watermark,override_active:false},history,accounting});
+    }
     let (mut prompt, persona_tokens, mut items) = core(state, request, &room, query);
     let mut notes = String::new();
     crate::notebook::inject(state,Some(room_id),None,session_id,query,&mut prompt,&mut notes,&mut items);
@@ -804,6 +835,37 @@ mod tests {
         state.store.write_message(&json!({"id":id,"session_id":"room:r","role":role,"content":content,"agent_id":if role=="user"{Value::Null}else{json!("a")},"metadata":{"authorKind":if role=="user"{"owner"}else{"agent"}}})).unwrap();
     }
 
+    #[tokio::test]
+    async fn pc_greeting_keeps_persona_without_replaying_a_long_room() {
+        let st=state();
+        st.store.put(crate::kinds::room::ROOM,&json!({"id":"r","routingMode":"discussion"})).unwrap();
+        st.store.put("conversation_notebook",&json!({"id":"room:r","docs":{
+            "SOUL.md":{"text":"ROOM_IDENTITY","rev":1},
+            "MEMORY.md":{"text":"LONG_MEMORY","rev":1}
+        }})).unwrap();
+        let request=TurnRequest::from_value(&json!({"input":"다들 인사해","agentId":"a","toolsEnabled":false})).unwrap();
+        message(&st,"first","user","다들 인사해");
+        let before=compile(&st,&request,"room:r","first",&[],&[]).await.unwrap();
+        for n in 0..9 {
+            message(&st,&format!("speaker{n}"),"assistant",&"OLD_ROOM_HISTORY".repeat(600));
+        }
+        message(&st,"again","user","다들 인사해");
+        let after=compile(&st,&request,"room:r","again",&[],&[]).await.unwrap();
+        assert_eq!(after.accounting["greetingOnly"],true);
+        assert_eq!(after.accounting["selectedMessageIds"],json!(["again"]));
+        assert!(after.system.prompt.contains("PERSONA_MUST_SURVIVE"));
+        assert!(after.system.prompt.contains("ROOM_IDENTITY"));
+        let visible=json!(after.history).to_string();
+        assert!(visible.contains("다들 인사해") && !visible.contains("OLD_ROOM_HISTORY") && !visible.contains("LONG_MEMORY"));
+        assert_eq!(before.accounting["totalInputTokens"], after.accounting["totalInputTokens"]);
+        message(&st,"task","user","안녕, 일정 알려줘");
+        let task=compile(&st,&request,"room:r","task",&[],&[]).await.unwrap();
+        assert_ne!(task.accounting["greetingOnly"],true);
+        assert!(json!(task.history).to_string().contains("LONG_MEMORY"));
+        let cleanup=st.config.data_dir.clone();
+        drop(st);
+        let _=std::fs::remove_dir_all(cleanup);
+    }
     #[tokio::test]
     async fn verified_room_board_reaches_peer_as_provenance_not_raw_tool_output() {
         let state=state();

@@ -3,6 +3,8 @@ package com.dominion.mobile.data.remote.engine
 import com.dominion.mobile.data.remote.CloudCompletionRequest
 import com.dominion.mobile.data.remote.CloudCompletionResponse
 import com.google.gson.Gson
+import com.dominion.mobile.data.remote.SyncRequest
+import com.dominion.mobile.data.remote.SyncResponse
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
@@ -264,6 +266,16 @@ class EnginePairingClient internal constructor(
         if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
         val status = parseObject(response.body).string("status")
         if (status != "revoked") throw EngineRequestException(200, "invalid_response")
+    }
+
+    internal suspend fun syncNotebook(session: EngineSession, input: SyncRequest): SyncResponse {
+        require(EngineSession.validToken(session.token))
+        val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
+        require(base == session.origin)
+        val result = send("POST", base, "/api/engine/notebook", token = session.token,
+            body = gson.toJson(input), maxBytes = 1024 * 1024)
+        if (result.code != 200) throw EngineRequestException(result.code, "note_sync_failed")
+        return gson.fromJson(result.body, SyncResponse::class.java)
     }
 
     suspend fun complete(session: EngineSession, request: CloudCompletionRequest): CloudCompletionResponse {

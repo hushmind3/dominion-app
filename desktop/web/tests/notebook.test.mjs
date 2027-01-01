@@ -39,3 +39,25 @@ test('cache report weights actual tokens and skips missing or estimated data',as
  assert.match(cacheSummary([row(100,90),row(900,0),row(1000,null),row(300,300,true)]),/9\.0%/)
  assert.match(cacheSummary([row(1,2)]),/없습니다/)
 })
+test('phone grants stay local to the selected notebook and never enter chat',async()=>{
+ const code='0123456789abcdef'
+ for(const action of ['link','linkall','unlink']){
+  const note=parseNote('/md '+action+' '+code)
+  const out=await runNote(note,{roomId:'r'},async(url,data)=>{
+   assert.equal(url,'/api/notebook')
+   assert.deepEqual(data,{roomId:'r',action,text:code})
+   return {text:'저장됨'}
+  })
+  assert.equal(out,'저장됨')
+ }
+ assert.equal(parseNote('/md link invalid').action,'help')
+})
+
+import {skillSources} from '../src/notebook.ts'
+test('group skill sources exclude other chats, tool traces and hidden agent context',()=>{
+ const row={id:'a',session_id:'1',role:'assistant',content:'첫 답변'}
+ const rows=[row,{...row,role:'tool'},{...row,role:'user'},{...row,session_id:'2'},{...row,metadata:{authorKind:'agent_context'}},{...row,id:'b'}]
+ assert.deepEqual(skillSources(rows,'1').map(r=>r.id),['b','a'])
+ assert.deepEqual(skillSources(rows,undefined),[])
+ assert.equal(skillSources(Array(42).fill(row),'1').length,20)
+})

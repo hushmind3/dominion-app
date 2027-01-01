@@ -8,6 +8,9 @@ const names:Record<string,string>={
  '결정':'DECISIONS','할일':'TASKS','아이디어':'IDEAS'
 }
 export const help=[
+ '/md linkall 휴대폰코드 · 현재 공간의 기존·신규 문서 전체 읽기/쓰기 허용',
+ '/md set notes/주제.md 내용 · /md set skills/이름/SKILL.md 절차',
+ '/md link 휴대폰코드 · /md unlink 휴대폰코드 (현재 공간의 MEMORY·USER·SOUL·shared 스킬 읽기/쓰기 허용 또는 차단)',
  '기억해 오늘 정한 원칙   ·   앞으로는 원리부터 설명해 줘',
  '말투: 자연스러운 존댓말   ·   목표: 이번 달 목표',
  '이 대화로 분석 스킬 만들어줘   ·   스킬 저장 분석 절차 설명   ·   이 답변을 분석 스킬로 저장해줘',
@@ -20,6 +23,8 @@ export const help=[
 
 export function parseNote(text:string,lastAnswer=''):Note|null{
  if(text==='/md'||text==='문서 도움말')return {action:'help'}
+ const device=text.match(/^\/md (link|linkall|unlink) ([a-fA-F0-9]{16})$/)
+ if(device)return {action:device[1],text:device[2]}
  if(text==='프로젝트 해제')return {action:'project',text:''}
  let m=text.match(/^프로젝트 선택\s+(\S+)$/)
  if(m)return {action:'project',text:m[1]}
@@ -61,6 +66,7 @@ export async function runNote(note:Note,scope:Scope,post:Transport):Promise<stri
  if(note.action==='set'&&!note.text)throw Error('저장할 답변이 없습니다.')
  const row=await call(note)
  if(!row)return '저장된 문서가 없습니다.'
+ if(note.action==='linkall'||note.action==='link'||note.action==='unlink')return row.text
  if(note.action==='project')return row.text?'현재 프로젝트 · '+row.text:'프로젝트 해제'
  if(note.action==='search')return row.text||'검색 결과가 없습니다.'
  if(row.unchanged)return note.path+' · 변경 없음'
@@ -84,4 +90,10 @@ export function cacheSummary(rows:ReadonlyArray<{metadata?:{usage?:{
   input+=u.promptTokens;cached+=u.cachedPromptTokens;calls++
  }
  return input?'캐시 보고 '+calls+'건 · 입력 '+input+' · 재사용 '+cached+' ('+(100*cached/input).toFixed(1)+'%) · 신규 '+(input-cached):'공급자가 보고한 캐시 수치가 없습니다.'
+}
+
+// Only persisted visible answers in the current session are eligible.
+export function skillSources(rows:ReadonlyArray<{id:string;session_id:string;role:string;content:string;metadata?:{authorKind?:string}}>,session?:string){
+ if(!session)return []
+ return rows.filter(row=>row.session_id===session&&row.role==='assistant'&&row.metadata?.authorKind!=='agent_context'&&row.content.trim()).slice(-20).reverse()
 }

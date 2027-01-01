@@ -493,6 +493,16 @@ async fn run_locked(
     if initial.iter().any(|id| !roster.contains(id)) {
         return Err("실행 체크포인트의 응답자가 대화방 참가자가 아닙니다.".into());
     }
+    let explicit = input["explicitAgentIds"].as_bool().unwrap_or(input.get("agentIds").is_some());
+    let greeting = if mode == "discussion" && attachment_ids.is_empty() {
+        greeting_budget(owner_text, roster.len(), explicit)
+    } else { None };
+    // The API may have already narrowed the automatic speaker window.
+    let initial = if !explicit && greeting.is_some_and(|n| n > 1)
+        && existing.get("initialSpeakers").is_none() {
+        roster.clone()
+    } else { initial };
+    let greeting = greeting.and_then(|_| greeting_budget(owner_text, initial.len(), explicit));
     let rounds = room["rounds"].as_i64().unwrap_or(3).clamp(1, max_turns_ceiling() as i64) as usize;
     // rounds is the primary control: one round means every participant
     // speaks once. maxTurns > 0 is an explicit total cap; 0 means automatic.
@@ -507,6 +517,11 @@ async fn run_locked(
                 .unwrap_or(roster.len() * rounds)
         })
         .clamp(1, max_turns_ceiling());
+    let budget = if existing["turnBudget"].as_u64().is_some() {
+        budget
+    } else {
+        budget.min(greeting.unwrap_or(budget).max(1))
+    };
     let token_budget = room["tokenBudget"].as_u64().unwrap_or(0);
     let usage_baseline = state.store.session_usage(session_id)["totalTokens"]
         .as_u64()
@@ -691,7 +706,7 @@ async fn run_locked(
             .or_else(||effort_choice.as_deref().map(|effort| effort != "none"))
             .or_else(||(!codex_route).then_some(false));
         let mut request=TurnRequest {
-            session_id:Some(session_id.to_string()),client_turn_id:None,input:owner_text.to_string(),agent_id:Some(agent_id.clone()),provider_id,model,attachment_ids: attachment_ids.clone(),tools_enabled:room["toolsEnabled"].as_bool().unwrap_or(false),tools_execution_enabled:true,direct_chat:false, auto_mode: false,thinking,auto_learning:room["autoLearning"].as_bool().unwrap_or(false),reasoning_effort,reasoning_language: (input["reasoningLanguage"].as_str().unwrap_or("ko") == "ko").then(|| "ko".into()),
+            session_id:Some(session_id.to_string()),client_turn_id:None,input:owner_text.to_string(),agent_id:Some(agent_id.clone()),provider_id,model,attachment_ids: attachment_ids.clone(),tools_enabled:greeting.is_none() && room["toolsEnabled"].as_bool().unwrap_or(false),tools_execution_enabled:true,direct_chat:false, auto_mode: false,thinking,auto_learning:greeting.is_none() && room["autoLearning"].as_bool().unwrap_or(false),reasoning_effort,reasoning_language: (input["reasoningLanguage"].as_str().unwrap_or("ko") == "ko").then(|| "ko".into()),
             task_id:Some(task_id.clone()),parent_task_id:None,task_revision:task_revision.clone(),verification_owner:Some("self".into()),
             // The invariant room identity, participants, topic, and authority
             // are supplied by room_context::core. The current owner message,
@@ -793,6 +808,7 @@ async fn run_locked(
             "toolCalls":message["tool_calls"].clone(),
             "elapsedMs":elapsed_ms,
             "modelAccounting":accounting,
+            "lightGreeting":greeting.is_some(),
         }));
         context.emit(json!({"type":"speaker_finished","roomId":room_id,
             "agentId":agent_id,"elapsedMs":elapsed_ms,"step":outputs.len(),
@@ -843,18 +859,20 @@ async fn run_locked(
             .filter_map(|output| output[crate::fields::identity::AGENT_ID].as_str())
             .map(str::to_string)
             .collect::<HashSet<_>>();
-        route_peers(
-            &mut pending,
-            &mentions,
-            &agent_id,
-            outputs.len(),
-            budget,
-            if mode == "discussion" {
-                Some(&spoken)
-            } else {
-                None
-            },
-        );
+        if greeting.is_none() {
+            route_peers(
+                &mut pending,
+                &mentions,
+                &agent_id,
+                outputs.len(),
+                budget,
+                if mode == "discussion" {
+                    Some(&spoken)
+                } else {
+                    None
+                },
+            );
+        }
         if token_budget > 0 {
             let used = state.store.session_usage(session_id)["totalTokens"]
                 .as_u64()
@@ -1097,7 +1115,7 @@ fn finish(
             .store
             .get(crate::kinds::room::ROOM, room_id)
             .is_some_and(|room| room["autoLearning"].as_bool() != Some(false));
-        if learning_enabled {
+        if learning_enabled && !outputs.iter().all(|o| o["lightGreeting"] == true) {
             // Snapshot the exchange this job actually completed. Re-reading the
             // session tail could pick up a newer owner message that arrived
             // while the final turn was finishing.
@@ -2360,4 +2378,25 @@ mod explicit_cohort_tests {
 }
 fn selected_discussion_cohort(explicit:bool,initial:&[String],inferred:Vec<String>)->Vec<String>{
     if explicit { initial.to_vec() } else { inferred }
+}
+
+// Exact matches only. A greeting followed by a task still gets normal routing.
+pub(crate) fn greeting_budget(text: &str, participants: usize, explicit: bool) -> Option<usize> {
+    let compact = text.split_whitespace().collect::<String>().to_ascii_lowercase();
+    match compact.trim_end_matches(&['!', '.', '?', '~', '！', '。', '👋'][..]) {
+        "안녕" | "안녕하세요" | "하이" | "다들안녕" | "반가워" | "hi" | "hello" =>
+            Some(if explicit { participants } else { 1 }),
+        "모두인사해" | "다들인사해" | "인사해" | "각자인사해" | "한명씩인사해"
+        | "전원인사" | "전원인사해" | "다같이인사해" | "인사한번씩해" => Some(participants),
+        _ => None,
+    }
+}
+
+#[test]
+fn greeting_limits_preserve_targets_and_real_tasks() {
+    assert_eq!(greeting_budget(" 안녕하세요! 👋", 9, false), Some(1));
+    assert_eq!(greeting_budget("안녕", 2, true), Some(2));
+    assert_eq!(greeting_budget("한 명씩 인사해.", 9, false), Some(9));
+    assert_eq!(greeting_budget("안녕, 일정 알려줘", 9, false), None);
+    assert_eq!(greeting_budget("인사 평가", 9, false), None);
 }

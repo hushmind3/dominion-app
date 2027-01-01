@@ -567,6 +567,7 @@ fn mlx_runtime_dir(state: &AppState) -> PathBuf {
 }
 
 fn mlx_runtime_python(state: &AppState) -> Option<PathBuf> {
+    if !cfg!(all(target_os="macos",target_arch="aarch64")) {return None;}
     let dir = mlx_runtime_dir(state);
     let python = dir.join(if cfg!(windows) { "Scripts/python.exe" } else { "bin/python" });
     (python.is_file() && dir.join(".ready").is_file()).then_some(python)
@@ -1085,6 +1086,45 @@ async fn load_mlx_standalone(
     load_mlx_from_dir(state, id, name, &dir, context).await
 }
 
+// Validate before unloading a healthy runtime. File suffix alone is not sufficient.
+fn check_chat_weights(file:&Path)->Result<(),String>{
+    use std::io::Read;
+    if !file.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("gguf")) {
+        return Err("이 파일 형식은 직접 실행할 수 없습니다. 모델에 맞는 호환 서버를 연결하세요.".into())
+    }
+    let name=file.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    if name.starts_with("mmproj") || name.contains("-mmproj") {
+        return Err("이미지 보조 가중치입니다. 대화용 본체 모델을 선택하세요.".into())
+    }
+    for part in local_gguf_parts(file)? {
+        let mut header=[0u8;24];
+        std::fs::File::open(&part).and_then(|mut f|f.read_exact(&mut header))
+            .map_err(|_|"GGUF 파일 또는 분할 가중치를 읽지 못했습니다. 다운로드 상태를 확인하세요.")?;
+        if &header[..4]!=b"GGUF" || header[8..16].iter().all(|b|*b==0) {
+            return Err("대화 모델의 GGUF 헤더나 가중치 정보가 올바르지 않습니다.".into())
+        }
+    }
+    Ok(())
+}
+
+fn check_mlx_shards(dir:&Path)->Result<(),String>{
+    let index=dir.join("model.safetensors.index.json");
+    if !index.exists(){return Ok(())}
+    let data:Value=serde_json::from_reader(std::fs::File::open(index).map_err(|e|e.to_string())?)
+        .map_err(|_|"MLX 가중치 목록이 손상되었습니다.")?;
+    let files=data["weight_map"].as_object().filter(|rows|!rows.is_empty()).ok_or("MLX 가중치 목록이 비어 있습니다.")?;
+    let mut checked=std::collections::HashSet::new();
+    for value in files.values(){
+        let file=value.as_str().ok_or("MLX 분할 파일 이름 오류")?;
+        if !checked.insert(file){continue}
+        if !safe_relative(file) || !file.ends_with(".safetensors") ||
+            !dir.join(file).metadata().is_ok_and(|m|m.is_file() && m.len()>8){
+            return Err("MLX 모델의 분할 가중치가 누락되었거나 불완전합니다. 다운로드를 확인하세요.".into())
+        }
+    }
+    Ok(())
+}
+
 async fn load_mlx_from_dir(
     state: &AppState,
     id: &str,
@@ -1095,6 +1135,7 @@ async fn load_mlx_from_dir(
     if context.is_some_and(|tokens| tokens > 0) {
         return Err("MLX 직접 실행기는 컨텍스트 크기 지정을 지원하지 않습니다. context 없이 모델 기본 설정으로 실행하세요.".into());
     }
+    check_mlx_shards(dir)?;
     let python = mlx_runtime_python(state)
         .ok_or("MLX 실행기가 설치되지 않았습니다. 모델 관리의 실행기 탭에서 설치하세요.")?;
     if !mlx_dir_complete(dir) {
@@ -1258,6 +1299,7 @@ pub async fn load(state: &AppState, id: &str, context: Option<u64>) -> Result<Va
             .to_string();
         return load_mlx_from_dir(state, id, &name, &resolved, context).await;
     }
+    check_chat_weights(&resolved)?;
     let llama_server = llama_server_bin_for(state)
         .ok_or("llama-server를 찾을 수 없습니다. llama.cpp를 설치하거나 PATH를 확인하세요.")?;
 
@@ -1408,7 +1450,7 @@ async fn load_lmstudio(
         guard.status = "loading".into();
         guard.id = id.to_string();
         guard.name = key.to_string();
-        guard.engine = "MLX (LM Studio)".into();
+        guard.engine = "LM Studio".into();
         guard.backend = "lmstudio".into();
         guard.model_key.clear();
         guard.error.clear();
@@ -1493,7 +1535,7 @@ async fn load_lmstudio(
                         "model": served,
                         "nativeModelId": id,
                         "toolMode": "native",
-                        "description": "LM Studio MLX runtime managed by the Rust engine",
+                        "description": "LM Studio runtime managed by the Rust engine",
                     });
                 preserve_context_declarations(&mut provider, previous_provider.as_ref(), context);
                 if let Err(error) = record_runtime_context(&mut provider, context, observed, "lmstudio /api/v1/models") {
@@ -2259,4 +2301,21 @@ mod tests {
         assert!(!files.iter().any(|file| file == "original/model.safetensors"));
         assert_eq!(option["shards"], 1);
     }
+}
+
+#[test]
+fn preflight_rejects_broken_weights_before_switching() {
+    let dir=std::env::temp_dir().join(format!("dominion-check-{}",std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file=dir.join("chat.gguf");
+    std::fs::write(&file,b"partial").unwrap();
+    assert!(check_chat_weights(&file).is_err());
+    let mut bytes=[0u8;24];bytes[..4].copy_from_slice(b"GGUF");bytes[4]=3;bytes[8]=1;
+    std::fs::write(&file,bytes).unwrap();
+    assert!(check_chat_weights(&file).is_ok());
+    std::fs::write(dir.join("model.safetensors.index.json"),br#"{"weight_map":{"layer":"part.safetensors"}}"#).unwrap();
+    assert!(check_mlx_shards(&dir).is_err());
+    std::fs::write(dir.join("part.safetensors"),[0u8;12]).unwrap();
+    assert!(check_mlx_shards(&dir).is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

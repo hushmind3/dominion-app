@@ -91,3 +91,9 @@ export function cacheSummary(rows:ReadonlyArray<{metadata?:{usage?:{
  }
  return input?'캐시 보고 '+calls+'건 · 입력 '+input+' · 재사용 '+cached+' ('+(100*cached/input).toFixed(1)+'%) · 신규 '+(input-cached):'공급자가 보고한 캐시 수치가 없습니다.'
 }
+
+// Only persisted visible answers in the current session are eligible.
+export function skillSources(rows:ReadonlyArray<{id:string;session_id:string;role:string;content:string;metadata?:{authorKind?:string}}>,session?:string){
+ if(!session)return []
+ return rows.filter(row=>row.session_id===session&&row.role==='assistant'&&row.metadata?.authorKind!=='agent_context'&&row.content.trim()).slice(-20).reverse()
+}

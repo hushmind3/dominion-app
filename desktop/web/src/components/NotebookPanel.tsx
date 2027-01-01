@@ -1,13 +1,13 @@
 import {useState,useEffect} from 'react'
 import {createPortal} from 'react-dom'
-import {post,get,type Provider} from '../api'
-import {help,type Scope} from '../notebook'
+import {post,get,type ChatMessage,type Provider} from '../api'
+import {help,skillSources,type Scope} from '../notebook'
 import {DialogBackdrop,DialogPanel} from './Dialog'
 
 const core=['MEMORY.md','USER.md','SOUL.md','AGENTS.md','GOALS.md','LEARNING.md']
 const projectFiles=['PROJECT.md','ARCHITECTURE.md','DECISIONS.md','TASKS.md','IDEAS.md']
 type Dashboard={scope:string;learn:boolean;links:{code:string;all:boolean}[];docs:{path:string;rev:number}[];project?:string}
-type Props={scope:Scope;providers:Provider[];model:string;usage:string}
+type Props={scope:Scope;messages:ChatMessage[];initialQuery:string;providers:Provider[];model:string;usage:string}
 const field='w-full rounded-xl border border-divider bg-surface p-2 text-sm'
 const button='rounded-xl border border-divider px-3 py-2 text-xs hover:bg-brand-wash disabled:opacity-50'
 const primary='rounded-xl bg-brand px-4 py-2 font-semibold text-white disabled:opacity-50'
@@ -22,13 +22,16 @@ export function NotebookPanel(props:Props){
  return <><button type="button" className="shrink-0 rounded-lg px-2 py-1 text-xs font-bold hover:bg-brand-wash" title="기억 · 스킬 · 동기화" onClick={()=>setShow(true)}>MD</button>
  {show&&createPortal(<Editor key={JSON.stringify(props.scope)} {...props} close={()=>setShow(false)}/>,document.body)}</>
 }
-function Editor({scope,providers,model,usage,close}:Props&{close:()=>void}){
+function Editor({scope,messages,initialQuery,providers,model,usage,close}:Props&{close:()=>void}){
+ const [query,setQuery]=useState(initialQuery),[source,setSource]=useState('')
+ const [preview,setPreview]=useState<{path:string;text:string;chars:number}[]|null>(null)
+ const answers=skillSources(messages,scope.sessionId)
  const [phone,setPhone]=useState<string|null>(null)
  const [board,setBoard]=useState<Dashboard>(),[tab,setTab]=useState(0),[busy,setBusy]=useState(false),[status,setStatus]=useState('')
  const [path,setPath]=useState('MEMORY.md'),[draft,setDraft]=useState(''),[orig,setOrig]=useState(''),[rev,setRev]=useState(0)
  const [name,setName]=useState(''),[project,setProject]=useState(''),[code,setCode]=useState(''),[password,setPassword]=useState('')
  const call=<T,>(action:string,extra:object={})=>post<T>('/api/notebook',{...scope,action,...extra})
- const refresh=async()=>{const b=await call<Dashboard>('dashboard');setBoard(b);setProject(b.project||'')}
+ const refresh=async()=>{setPreview(null);const b=await call<Dashboard>('dashboard');setBoard(b);setProject(b.project||'')}
  const run=async(fn:()=>Promise<void>)=>{
   if(busy)return
   setBusy(true);setStatus('')
@@ -86,6 +89,23 @@ function Editor({scope,providers,model,usage,close}:Props&{close:()=>void}){
  <small>v{rev} · {Array.from(draft).length}/12000</small></div>
  <div className="flex gap-2"><input className={field} aria-label="새 이름" placeholder="새 스킬 또는 노트 이름" value={name} onChange={e=>setName(e.target.value)}/>
  {['스킬','노트'].map((t,i)=><button className={button+' shrink-0'} key={t} disabled={!name.trim()} onClick={()=>choose(i?'notes/'+name.trim()+'.md':'skills/'+name.trim()+'/SKILL.md')}>{t} 열기</button>)}</div>
+ {answers.length>0&&<details><summary>이 대화의 답변으로 스킬 작성</summary>
+ <p>최근 답변 중 하나를 골라 초안을 엽니다. 민감한 내용을 지우고 저장하면 현재 공간에 적용됩니다.</p>
+ <select className={field} aria-label="스킬에 사용할 답변" value={source} onChange={e=>setSource(e.target.value)}>
+ <option value="">답변 선택</option>{answers.map((a,i)=><option key={a.id} value={a.id}>{i+1} · {a.content.slice(0,72)}</option>)}</select>
+ <button className={button} disabled={!source||!name.trim()} onClick={()=>{
+  const answer=answers.find(a=>a.id===source)
+  if(!answer||!safe())return
+  void run(async()=>{
+   const p='skills/'+name.trim()+'/SKILL.md'
+   const row=await call<{text:string;rev:number}|null>('read',{path:p})
+   const before=row?.text||''
+   const next=[before,answer.content.trim()].filter(Boolean).join('\n\n')
+   if(Array.from(next).length>12000)throw Error('12,000자를 넘습니다. 필요한 부분만 문서에 붙여 넣으세요.')
+   setPath(p);setOrig(before);setRev(row?.rev||0);setDraft(next)
+   setStatus(before?'기존 스킬에 답변을 덧붙였습니다. 검토 후 저장하세요.':'스킬 초안을 검토한 뒤 저장하세요.')
+  })
+ }}>위 이름으로 초안 열기</button></details>}
  <div className="flex gap-2"><input className={field} aria-label="프로젝트 이름" placeholder="프로젝트 이름" value={project} onChange={e=>setProject(e.target.value)}/>
  <button className={button+' shrink-0'} disabled={!scope.sessionId} onClick={()=>void run(async()=>{await call('project',{text:project.trim()});await refresh();setStatus('현재 대화의 프로젝트를 변경했습니다.')})}>{project.trim()?'프로젝트 적용':'해제'}</button></div>
  {board?.project&&<div className="flex flex-wrap gap-1">{projectFiles.map(f=><button key={f} className={button} onClick={()=>choose('projects/'+board.project+'/'+f)}>{f}</button>)}</div>}
@@ -104,6 +124,12 @@ function Editor({scope,providers,model,usage,close}:Props&{close:()=>void}){
  {tab===2&&<>
  <h3 className="font-bold">추론 경로</h3><p className="break-words">{model}</p>
  <p>모델을 변경해도 이 공간의 문서와 공유 설정은 유지됩니다.</p><p>{usage}</p>
+ <hr/><h3 className="font-bold">질문에 쓰일 기억과 스킬</h3>
+ <p>저장된 문서에서 대화와 같은 기준으로 골라 봅니다. 모델 호출과 요금이 없습니다.</p>
+ <textarea rows={2} className={field} aria-label="참조할 질문" value={query} onChange={e=>{setQuery(e.target.value);setPreview(null)}}/>
+ <button className={button} onClick={()=>void run(async()=>{setPreview((await call<{selected:{path:string;text:string;chars:number}[]}>('preview',{text:query})).selected)})}>참조 문서 미리보기</button>
+ {preview&&<p>문서 {preview.length}개 · 본문 {preview.reduce((n,x)=>n+x.chars,0)}자 / 4,200자</p>}
+ {preview?.map(x=><details key={x.path}><summary>{x.path} · {x.chars}자</summary><pre className="whitespace-pre-wrap break-words">{x.text}</pre></details>)}
  <hr/><h3 className="font-bold">연결된 모든 휴대폰의 PC 추론 경로</h3>
  <p>기본값은 이 PC의 로컬 서버입니다. 외부 제공자를 지정하면 휴대폰 요청이 해당 계정으로 전달되며 요금이 발생할 수 있습니다. Android의 별도 클라우드 전환 설정은 유지됩니다.</p>
  <select className={field} disabled={phone===null} value={phone??''} aria-label="휴대폰 추론 경로" onChange={e=>{

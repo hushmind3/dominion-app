@@ -52,3 +52,12 @@ test('phone grants stay local to the selected notebook and never enter chat',asy
  }
  assert.equal(parseNote('/md link invalid').action,'help')
 })
+
+import {skillSources} from '../src/notebook.ts'
+test('group skill sources exclude other chats, tool traces and hidden agent context',()=>{
+ const row={id:'a',session_id:'1',role:'assistant',content:'첫 답변'}
+ const rows=[row,{...row,role:'tool'},{...row,role:'user'},{...row,session_id:'2'},{...row,metadata:{authorKind:'agent_context'}},{...row,id:'b'}]
+ assert.deepEqual(skillSources(rows,'1').map(r=>r.id),['b','a'])
+ assert.deepEqual(skillSources(rows,undefined),[])
+ assert.equal(skillSources(Array(42).fill(row),'1').length,20)
+})

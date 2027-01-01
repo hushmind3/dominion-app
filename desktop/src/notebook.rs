@@ -113,6 +113,14 @@ pub async fn handle(
             .get(BOOK, &id)
             .unwrap_or_else(|| json!({"id":id,"docs":{}}))
     };
+    if action == "preview" {
+        let book = read();
+        let project = input["sessionId"].as_str().and_then(|sid| book["sessions"][sid].as_str());
+        let selected: Vec<_> = select(&book, text, project).into_iter()
+            .map(|(path, body)| json!({"path":path, "text":body, "chars":body.chars().count()}))
+            .collect();
+        return Ok(Json(json!({"selected":selected})));
+    }
     if action == "dashboard" {
         let b=read();
         let links:Vec<Value>=state.store.all(GRANT).into_iter()
@@ -245,43 +253,55 @@ pub async fn handle(
 }
 
 // Stable order and deterministic ties. No time, revisions or query in the prefix.
+// A tool sequence is kept without user inputs. Match common intents in Korean
+// as well as tool identifiers so a later ordinary question can retrieve it.
+fn tool_match(sequence: &str, query: &str) -> bool {
+    let lower = sequence.to_ascii_lowercase();
+    [
+        ("search", &["검색", "찾아", "조사"][..]),
+        ("browser", &["브라우저", "웹사이트", "웹페이지"]),
+        ("calendar", &["일정", "캘린더"]),
+        ("mail", &["메일", "이메일"]),
+        ("github", &["깃허브", "커밋", "저장소"]),
+        ("read_file", &["파일 읽", "파일 열", "파일 내용"]),
+        ("write_file", &["파일 저장", "파일 작성"]),
+    ].iter().any(|(tool, words)| lower.contains(*tool) && words.iter().any(|w| query.contains(*w)))
+}
+
 fn select(book: &Value, query: &str, project: Option<&str>) -> Vec<(String, String)> {
     let query = query.to_lowercase();
-    let terms: Vec<_> = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| s.chars().count() >= 2)
-        .take(32)
-        .collect();
+    let terms: Vec<_> = query.split(|c: char| !c.is_alphanumeric())
+        .filter(|s| s.chars().count() >= 2).take(32).collect();
     let mut ranked = Vec::new();
     for (path, item) in book["docs"].as_object().into_iter().flatten() {
         let body = item["text"].as_str().unwrap_or("");
-        if body.is_empty() {
-            continue;
-        }
+        if body.is_empty() { continue; }
         let is_project = path.starts_with("projects/");
-        if is_project && path.split('/').nth(1) != project {
-            continue;
-        }
+        if is_project && path.split('/').nth(1) != project { continue; }
         let core = CORE.contains(&path.as_str());
-        let label = path.split('/').nth(1).unwrap_or(path).to_lowercase();
-        let score = if core {
-            1000
-        } else if is_project {
-            200
-        } else if query.contains(&label) {
-            100
-        } else {
-            let lower = body.to_lowercase();
-            terms.iter().filter(|t| lower.contains(**t)).count()
-        };
-        if score > 0 || matches!(path.as_str(), "MEMORY.md" | "GOALS.md") {
-            ranked.push((std::cmp::Reverse(score), path, body, core));
-        }
+        let label = path.split('/').nth(1).unwrap_or(path).trim_end_matches(".md").to_lowercase();
+        let auto = path.starts_with("skills/auto-") && body.starts_with("# 검증된 업무 순서\n");
+        let searchable = if auto { body.lines().nth(1).unwrap_or("") } else { body };
+        let lower = searchable.to_lowercase();
+        let hits = terms.iter().filter(|t| lower.contains(**t)).count();
+        let score = if core { 1000 }
+            else if !is_project && query.contains(&label) { 900 }
+            else if auto && tool_match(searchable, &query) { 600 + hits }
+            else if hits > 0 { 400 + hits }
+            else if matches!(path.as_str(), "MEMORY.md" | "GOALS.md") { 200 }
+            else if is_project { 100 }
+            else { continue };
+        ranked.push((std::cmp::Reverse(score), path, body, core));
     }
     ranked.sort();
     let mut left: usize = 4200;
     let mut out = Vec::new();
+    let mut auto_count = 0;
     for (_, path, body, core) in ranked {
+        if path.starts_with("skills/auto-") {
+            if auto_count >= 2 { continue; }
+            auto_count += 1;
+        }
         if left == 0 || out.len() >= 12 {
             break;
         }
@@ -370,6 +390,26 @@ mod tests {
         let text = format!("아산 회의\n{}", "가".repeat(2000));
         update(&mut book, "MEMORY.md", "set", &text, None).unwrap();
         assert!(select(&book, "아산", None)[0].1.contains("아산"));
+    }
+    #[test]
+    fn skills_survive_full_project_and_avoid_boilerplate_matches() {
+        let mut b = json!({"id":"room:r","docs":{}});
+        for name in PROJECT {
+            update(&mut b,&format!("projects/a/{name}"),"set",&"가".repeat(900),None).unwrap();
+        }
+        for name in CORE {
+            update(&mut b,name,"set",&"가".repeat(700),None).unwrap();
+        }
+        update(&mut b,"skills/분석/SKILL.md","set","분석 절차",None).unwrap();
+        for n in 0..6 {
+            update(&mut b,&format!("skills/auto-{n}/SKILL.md"),"set",
+                "# 검증된 업무 순서\nweb_search → browser\n다음 단계를 보류하세요.",None).unwrap();
+        }
+        let selected=select(&b,"분석해 보고 검색해줘",Some("a"));
+        assert!(selected.iter().any(|(p,_)| p=="skills/분석/SKILL.md"));
+        assert_eq!(selected.iter().filter(|(p,_)|p.starts_with("skills/auto-")).count(),2);
+        assert!(selected.iter().map(|(_,s)|s.chars().count()).sum::<usize>()<=4200);
+        assert!(!select(&b,"다음 단계",None).iter().any(|(p,_)| p.starts_with("skills/")));
     }
     #[test]
     fn selective_context() {

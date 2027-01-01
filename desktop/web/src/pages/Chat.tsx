@@ -675,7 +675,7 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
    <header className="chat-header relative flex h-13 shrink-0 items-center justify-between gap-2 border-b border-divider bg-surface px-4">
     <Button size="icon" variant="ghost" onClick={()=>setShowHistory(x=>!x)} title={showHistory?t('chat.listCollapse'):t('chat.listExpand')} aria-label={showHistory?t('chat.listCollapse'):t('chat.listExpand')}><Menu size={18}/></Button>
     <ConversationSwitch mode="chat" onChange={switchMode}/>
-    <NotebookPanel providers={enabledProviders} scope={{agentId:agentId||undefined,sessionId:current}} model={[selectedProvider?.name||providerId,model].filter(Boolean).join(' · ')||'대화 상단에서 모델을 선택하세요.'} usage={cacheSummary(messages)}/>
+    <NotebookPanel messages={messages} initialQuery={input} providers={enabledProviders} scope={{agentId:agentId||undefined,sessionId:current}} model={[selectedProvider?.name||providerId,model].filter(Boolean).join(' · ')||'대화 상단에서 모델을 선택하세요.'} usage={cacheSummary(messages)}/>
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
      <div className="chat-model-controls relative flex min-w-0 items-center gap-1">
       <SelectInput aria-label={t('chat.selectProvider')} title={selectedProvider?.name||t('chat.autoProvider')} value={providerId} onChange={e=>{if(e.target.value)setRoute(e.target.value,'');else{setOverride(undefined);if(initialProvider)onSession(undefined)}}} className="!w-[124px] !pl-1.5 !border-0 !bg-transparent !py-1 !pr-6 !text-ui-xs"><option value="" disabled>{t('chat.selectProvider')}</option>{providers.value.filter(p=>p.enabled).map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</SelectInput>

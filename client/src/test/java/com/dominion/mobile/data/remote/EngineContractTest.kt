@@ -142,21 +142,4 @@ class EngineContractTest {
         assertTrue(PairPayload.parse(huge).isFailure)
         assertNotNull(PairPayload.parse(json).getOrNull())
     }
-
-    @Test fun pairPayloadAcceptsPrivateLanFallbackUrl() {
-        val code = token("pair_")
-        val payload = PairPayload(1, "https://house-pc.tailxxxx.ts.net", code, 1767227400L, "집 PC", "http://192.168.1.105:4317")
-        val encoded = payload.encode()
-        assertTrue(encoded.contains("\"lan_url\":\"http://192.168.1.105:4317\""))
-        val parsed = PairPayload.parse(encoded).getOrThrow()
-        assertEquals("http://192.168.1.105:4317", parsed.lanUrl)
-        // Public IPs, ts.net URLs and wrong keys are rejected as LAN fallback.
-        for (bad in listOf(
-            encoded.replace("192.168.1.105", "8.8.8.8"),
-            encoded.replace("http://192.168.1.105:4317", "https://house-pc.tailxxxx.ts.net"),
-            encoded.replace("lan_url", "lanUrl")
-        )) {
-            assertTrue(bad, PairPayload.parse(bad).isFailure)
-        }
-    }
 }

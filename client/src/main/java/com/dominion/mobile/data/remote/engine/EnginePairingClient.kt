@@ -197,10 +197,6 @@ class EnginePairingClient internal constructor(
         return EngineHealth(status, apiVersion.toInt(), name, authenticated)
     }
 
-    private fun normalizeOrigin(origin: String): String =
-        if (origin.startsWith("http://")) EngineUrlPolicy.normalize(origin, lanEnabled = true)
-        else EngineUrlPolicy.normalize(origin)
-
     suspend fun startPair(
         origin: String,
         payload: PairPayload,
@@ -208,8 +204,8 @@ class EnginePairingClient internal constructor(
         deviceName: String,
         appVersion: String
     ): PairStartResponse {
-        // Tailscale Serve (https ts.net) or same-Wi-Fi LAN http origin.
-        val base = normalizeOrigin(origin)
+        // QR/pair origins are always the Tailscale Serve tier.
+        val base = EngineUrlPolicy.normalize(origin)
         require(base == origin) { "invalid_origin" }
         require(validPairCode(payload.code)) { "invalid_pair" }
         require(runCatching { UUID.fromString(deviceId).toString() == deviceId }.getOrDefault(false)) { "invalid_device" }
@@ -237,7 +233,7 @@ class EnginePairingClient internal constructor(
     }
 
     suspend fun pollStatus(origin: String, requestId: String, pollToken: String): PairStatusResponse {
-        val base = normalizeOrigin(origin)
+        val base = EngineUrlPolicy.normalize(origin)
         require(base == origin) { "invalid_origin" }
         require(runCatching { UUID.fromString(requestId).toString() == requestId }.getOrDefault(false)) { "invalid_request" }
         require(validPollToken(pollToken)) { "invalid_poll_token" }

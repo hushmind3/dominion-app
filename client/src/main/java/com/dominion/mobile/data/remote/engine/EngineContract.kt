@@ -210,9 +210,7 @@ data class PairPayload(
     val url: String,
     val code: String,
     val exp: Long,
-    val name: String,
-    /** Optional same-Wi-Fi LAN origin so home pairing needs no Tailscale app. */
-    val lanUrl: String? = null
+    val name: String
 ) {
     fun encode(): String {
         require(v == 1) { "invalid_pair" }
@@ -227,7 +225,6 @@ data class PairPayload(
             addProperty("code", code)
             addProperty("exp", exp)
             addProperty("name", name)
-            lanUrl?.let { addProperty("lan_url", normalizeLan(it)) }
         }.toString()
     }
 
@@ -236,13 +233,6 @@ data class PairPayload(
 
     companion object {
         private val keys = setOf("v", "url", "code", "exp", "name")
-        private val keysWithLan = keys + "lan_url"
-
-        private fun normalizeLan(raw: String): String {
-            val normalized = EngineUrlPolicy.normalize(raw, lanEnabled = true)
-            require(normalized == raw && normalized.startsWith("http://")) { "invalid_pair" }
-            return normalized
-        }
 
         private fun validPairName(value: String): Boolean =
             value.isNotEmpty() && value.length <= 40 &&
@@ -253,7 +243,7 @@ data class PairPayload(
             val root = JsonParser.parseString(text)
             require(root.isJsonObject) { "invalid_pair" }
             val obj = root.asJsonObject
-            require(obj.keySet() == keys || obj.keySet() == keysWithLan) { "invalid_pair" }
+            require(obj.keySet() == keys) { "invalid_pair" }
             val v = obj.strictLong("v") ?: throw IllegalArgumentException("invalid_pair")
             require(v == 1L) { "unsupported_pair_version" }
             val rawUrl = obj.stringValue("url") ?: throw IllegalArgumentException("invalid_pair")
@@ -264,10 +254,7 @@ data class PairPayload(
             require(exp in 1..4_102_444_800L) { "invalid_pair" }
             val name = obj.stringValue("name") ?: throw IllegalArgumentException("invalid_pair")
             require(validPairName(name)) { "invalid_pair" }
-            val lanUrl = if (obj.has("lan_url")) {
-                normalizeLan(obj.stringValue("lan_url") ?: throw IllegalArgumentException("invalid_pair"))
-            } else null
-            PairPayload(v.toInt(), url, code, exp, name, lanUrl)
+            PairPayload(v.toInt(), url, code, exp, name)
         }
     }
 }

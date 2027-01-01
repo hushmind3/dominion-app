@@ -8,6 +8,20 @@ DOMINION의 **출시·검증용 한 세트 저장소**다. PC 본체(`desktop/`,
 
 > 인프라 ID는 플레이스홀더로 치환됨 — 직접 배포 시 본인 Cloudflare/LiveKit 값 입력.
 
+## 실제 앱 화면 — Android 베타
+
+<p align="center">
+  <img src="docs/images/mobile-menu.jpg" alt="DOMINION Android 앱 사이드 메뉴 — 채팅 · 연락처 · 탐색 · 보관함 · 나의 비서 · 설정" width="280" />
+  &nbsp;&nbsp;
+  <img src="docs/images/mobile-chat.jpg" alt="DOMINION Android 앱 채팅 + 이미지 인식" width="280" />
+</p>
+<p align="center"><sub>Android 앱(<code>client/</code>) 실제 화면 — 왼쪽: 사이드 메뉴 · 오른쪽: 채팅 + 이미지 인식</sub></p>
+
+DOMINION은 **로컬 LLM**과 **내 API 키(BYOK)** 를 골라 쓰는 개인 AI 비서다. PC(`desktop/`)에서 로컬 모델이나 클라우드 API 키를 연결해 도구를 쓰는 에이전트를 돌리고, Android 앱(`client/`)은 내 DOMINION PC에 연결해 채팅·이미지 인식·음성 통화를 한 손에 쓴다.
+
+- **PC 릴리스**: [hushmind3/dominion — releases/latest](https://github.com/hushmind3/dominion/releases/latest) (Windows `.exe` · macOS Apple Silicon `.dmg`)
+- **모바일 베타 (Android)**: [hushmind3/dominion-app — releases](https://github.com/hushmind3/dominion-app/releases)
+
 ## 폴더 구조
 
 | 폴더 | 제품 | 내용 | 시작 문서 |

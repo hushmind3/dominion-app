@@ -75,4 +75,5 @@ jobs:
         working-directory: desktop
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo test -p dominion --bin dominion -- notebook:: greeting_limits_preserve_targets_and_real_tasks short_casual_requests_use_a_small_speaker_window preflight_rejects_broken_weights_before_switching
+        run: |
+          cargo test -p dominion --bin dominion -- notebook:: greeting_limits_preserve_targets_and_real_tasks short_casual_requests_use_a_small_speaker_window preflight_rejects_broken_weights_before_switching

@@ -495,6 +495,10 @@ For goal-oriented tasks, consider whether actual observations reveal a material 
             // Leave room for the next actual tool receipt as well as the original request.
             val fileBudget=(19_000-AttachmentTurnContext.bytes(original.first().content)-
                 AttachmentTurnContext.bytes(original.last().content)-AttachmentTurnContext.bytes(header)).coerceIn(0,8_500)
+            // Actual image pixels are forwarded only to the paired PC engine,
+            // which applies them to its vision-declared model. Cloud/offline
+            // paths keep the OCR text fallback and never receive these bytes.
+            val chatImages=mutableListOf<String>()
             val attached=if(selected.isEmpty()||fileBudget<500)emptyList() else selected.map{ref->
                 val perFile=(fileBudget/selected.size-4).coerceAtLeast(128)
                 val label=ref.name.filterNot{it.isISOControl()}.take(160)
@@ -511,10 +515,15 @@ For goal-oriented tasks, consider whether actual observations reveal a material 
                                 .getOrElse{"Text could not be read; do not infer contents."}
                         }
                     }else if(ref.image){
+                        if(chatImages.size<2){
+                            withContext(Dispatchers.IO){ChatImagePayload.encode(data)}?.let{url->
+                                if(chatImages.sumOf{it.length}+url.length<=6_000_000)chatImages.add(url)
+                            }
+                        }
                         val extracted=try{com.dominion.mobile.platform.attachments.DeviceImageText.recognize(data)}
                             catch(cancelled:CancellationException){throw cancelled}
                             catch(_:Exception){""}
-                        if(extracted.isBlank())"OCR found no readable text. Image was NOT visually inspected."
+                        if(extracted.isBlank())"OCR found no readable text. Image was NOT visually inspected by OCR."
                         else "On-device OCR text only (not a visual description):\n"+extracted
                     }else "Text-only model: binary contents were NOT inspected."
                     identity+"\n"+content
@@ -595,7 +604,8 @@ For goal-oriented tasks, consider whether actual observations reveal a material 
                         // A strategy may choose a candidate or ask for ONE inference.
                         // It cannot obtain arbitrary model messages, execute tools or write state.
                         val gate=SingleTurnInference {
-                            runtimeModules.complete(cloud,model,turn.messages,nativeTools=toolsForTurn)
+                            runtimeModules.complete(cloud,model,turn.messages,nativeTools=toolsForTurn,
+                                images=chatImages.takeIf{it.isNotEmpty()})
                         }
                         val candidate=try{strategy.next(turn,gate)}finally{gate.close()}
                         MobileStrategyGuard.answer(candidate,model)

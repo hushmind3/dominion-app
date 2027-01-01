@@ -1339,7 +1339,11 @@ class RemoteBackedRepository(
             store.deviceAttachments.save(roomId,id,bytes)
         }
         return EngineAttachment(id,roomId,name,mimeType,bytes.size.toLong(),
-            if(com.dominion.mobile.data.local.DeviceDocumentText.readable(mimeType,name))"text" else null)
+            when{
+                mimeType.startsWith("image/")->"image"
+                com.dominion.mobile.data.local.DeviceDocumentText.readable(mimeType,name)->"text"
+                else->null
+            })
     }
 
     private val archiveLock = Mutex()

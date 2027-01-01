@@ -22,4 +22,15 @@ class CloudInferenceTest {
   assertTrue(runCatching{answer.verified("other")}.isFailure)
   assertTrue(runCatching{answer.copy(choices=emptyList()).verified("@cf/model")}.isFailure)
  }
+ @Test fun completionImagesAcceptOnlyBoundedImageDataUrls(){
+  val base=listOf(CloudChatMessage("user","이 스크린샷 설명해줘"))
+  val ok=CloudCompletionRequest("dominion/free-auto",base,images=listOf("data:image/jpeg;base64,aGVsbG8="))
+  ok.validated()
+  assertTrue(runCatching{ok.copy(images=emptyList()).validated()}.isFailure)
+  assertTrue(runCatching{ok.copy(images=listOf("https://example.com/a.png")).validated()}.isFailure)
+  assertTrue(runCatching{ok.copy(images=listOf("data:image/svg+xml;base64,PHN2Zz4=")).validated()}.isFailure)
+  assertTrue(runCatching{ok.copy(images=List(5){"data:image/png;base64,aGVsbG8="}).validated()}.isFailure)
+  assertTrue(inferenceFailureMessage(com.dominion.mobile.data.remote.engine.EngineRequestException(502,"vision_unavailable")).contains("이미지 인식"))
+  assertTrue(inferenceFailureMessage(com.dominion.mobile.data.remote.engine.EngineRequestException(502,"model_unavailable")).contains("모델"))
+ }
 }

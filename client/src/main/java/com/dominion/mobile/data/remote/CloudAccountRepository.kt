@@ -549,20 +549,22 @@ class CloudAccountRepository(
     /** A previously verified inference grant is authorized by the Worker on
      * every completion. Do not perform redundant status/me/catalog requests per
      * model step; refresh/selection still check the real account and model list. */
-    suspend fun completeForMobile(model:String,messages:List<CloudChatMessage>,maxTokens:Int=512,nativeTools:List<String>?=null):CloudCompletion =
+    suspend fun completeForMobile(model:String,messages:List<CloudChatMessage>,maxTokens:Int=512,nativeTools:List<String>?=null,
+        images:List<String>?=null):CloudCompletion =
         withContext(Dispatchers.IO){
+            val imagePayloads=images?.takeIf{it.isNotEmpty()}
             if(localMode()){
-                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools).validated()
+                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads).validated()
                 return@withContext engineConnection.complete(request).verified(request.model)
             }
             withSessionToken{token->
-                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools).validated()
                 val owner = requireNotNull(cloudSession()?.takeIf { it.token == token }?.verifiedAccountId)
                 val pc = engineConnection.current()
                 if (pc != null) {
                     val key = binding(owner, pc.token)
                     if (runCatching { hybrid.load()?.binding }.getOrNull() == key &&
                         (offlineBinding != key || android.os.SystemClock.elapsedRealtime() >= retryAfter)) {
+                        val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads).validated()
                         try {
                             return@withSessionToken engineConnection.complete(request, pc).verified(request.model)
                         } catch (offline: com.dominion.mobile.data.remote.engine.PcUnreachable) {
@@ -573,6 +575,9 @@ class CloudAccountRepository(
                         }
                     }
                 }
+                // Cloud transport keeps the existing text-only contract; image
+                // bytes stay on the PC path and OCR text remains in messages.
+                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools).validated()
                 api.complete("Bearer "+token,request).verified(request.model)
             }
         }

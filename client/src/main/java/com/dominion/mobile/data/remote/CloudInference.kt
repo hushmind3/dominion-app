@@ -1,6 +1,13 @@
 package com.dominion.mobile.data.remote
 
 internal fun inferenceFailureMessage(error:Throwable):String = when(error){
+    is com.dominion.mobile.data.remote.engine.EngineRequestException -> when(error.code){
+        "vision_unavailable" -> "집 PC에 이미지 인식 모델이 설정되지 않았습니다. PC의 모델 관리에서 이미지 지원 모델을 확인해 주세요."
+        "model_unavailable", "no_model_configured", "model_not_configured" -> "집 PC에서 요청한 모델을 사용할 수 없습니다. PC의 모델 설정을 확인해 주세요."
+        "rate_limited" -> "요청이 많습니다. 잠시 후 다시 시도해 주세요."
+        "revoked", "unauthorized" -> "집 PC 연결이 해제되었습니다. 다시 페어링해 주세요."
+        else -> "집 PC가 요청을 처리하지 못했습니다. 다시 시도해 주세요."
+    }
     is retrofit2.HttpException -> when(error.code()){
         401,403 -> "로그인 상태를 확인하지 못했습니다. 계정에서 다시 로그인해 주세요."
         429 -> "서비스 이용 한도에 도달했습니다. 잠시 후 다시 시도해 주세요."
@@ -13,7 +20,8 @@ internal fun inferenceFailureMessage(error:Throwable):String = when(error){
 
 data class CloudChatMessage(val role:String,val content:String)
 data class CloudCompletionRequest(val model:String,val messages:List<CloudChatMessage>,
-    val max_tokens:Int=512,val stream:Boolean=false,val native_tools:List<String>?=null) {
+    val max_tokens:Int=512,val stream:Boolean=false,val native_tools:List<String>?=null,
+    val images:List<String>?=null) {
     fun validated():CloudCompletionRequest {
         require(model.matches(Regex("[A-Za-z0-9@._:/-]{1,160}")) && max_tokens in 1..1024 && !stream)
         require(messages.size in 1..12 && messages.last().role=="user" &&
@@ -21,7 +29,13 @@ data class CloudCompletionRequest(val model:String,val messages:List<CloudChatMe
                 m.content.isNotBlank() && m.content.length<=16000} &&
             messages.sumOf{it.content.toByteArray(Charsets.UTF_8).size}<=24000)
         require(native_tools==null || (native_tools.size<=32 && native_tools.distinct().size==native_tools.size && native_tools.all{it.matches(Regex("[a-z][a-z0-9.]{0,63}"))}))
+        require(images==null || (images.size in 1..4 &&
+            images.all{it.length<=4_000_000 && IMAGE_DATA_URL.matches(it)} &&
+            images.sumOf{it.length}<=8_000_000))
         return this
+    }
+    private companion object {
+        val IMAGE_DATA_URL=Regex("^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")
     }
 }
 data class CloudCompletionChoice(val message:CloudChatMessage?=null)

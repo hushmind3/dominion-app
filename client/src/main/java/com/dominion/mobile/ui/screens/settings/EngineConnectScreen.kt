@@ -157,17 +157,12 @@ fun EngineConnectScreen(
         }
     }
 
-    fun handleQrText(text: String) {
-        val parsed = PairQrCodec.parse(text)
-        parsed.onSuccess { startPairing(it) }
-            .onFailure {
-                message = if (it.message == "unsupported_pair_version") {
-                    tr(lang, "PC 앱을 업데이트하세요.", "Please update the PC app.")
-                } else {
-                    tr(lang, "집 PC 연결 QR이 아닙니다.", "That is not a home-PC connection QR code.")
-                }
-            }
-    }
+    fun qrErrorMessage(error: Throwable?): String =
+        if (error?.message == "unsupported_pair_version") {
+            tr(lang, "PC 앱을 업데이트하세요.", "Please update the PC app.")
+        } else {
+            tr(lang, "집 PC 연결 QR이 아닙니다.", "That is not a home-PC connection QR code.")
+        }
 
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val target = captureTarget
@@ -179,17 +174,22 @@ fun EngineConnectScreen(
         }
         scope.launch {
             busy = true
+            var payload: PairPayload? = null
+            var failure: String? = null
             try {
                 val text = ContactQr.readImage(context, target.uri)
-                handleQrText(text)
+                PairQrCodec.parse(text)
+                    .onSuccess { payload = it }
+                    .onFailure { failure = qrErrorMessage(it) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                message = tr(lang, "QR이 선명하게 나오도록 다시 촬영하세요.", "Take the photo again so the QR code is sharp.")
+                failure = tr(lang, "QR이 선명하게 나오도록 다시 촬영하세요.", "Take the photo again so the QR code is sharp.")
             } finally {
                 CameraCapture.discard(context, target.key)
                 busy = false
             }
+            payload?.let { startPairing(it) } ?: failure?.let { message = it }
         }
     }
 
@@ -212,15 +212,20 @@ fun EngineConnectScreen(
         if (uri != null) {
             scope.launch {
                 busy = true
+                var payload: PairPayload? = null
+                var failure: String? = null
                 try {
                     PairQrCodec.decodeImage(context, uri)
-                        .onSuccess { startPairing(it) }
+                        .onSuccess { payload = it }
                         .onFailure {
-                            message = tr(lang, "사진에서 QR 코드를 읽지 못했습니다.", "Could not read a QR code from that photo.")
+                            failure = tr(lang, "사진에서 QR 코드를 읽지 못했습니다.", "Could not read a QR code from that photo.")
                         }
                 } finally {
+                    // Release the busy gate before startPairing: it rejects a
+                    // second launch while a decode is still marked in flight.
                     busy = false
                 }
+                payload?.let { startPairing(it) } ?: failure?.let { message = it }
             }
         }
     }

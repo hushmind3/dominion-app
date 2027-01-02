@@ -320,6 +320,7 @@ class CloudAccountRepository(
         val cloud=loadSession()
         if(cloud!=null)cloud.verifiedAccountId?.takeIf{it.isNotBlank()}
         else engineStore.load()?.let{localAccountIdentity(it.deviceId)}
+            ?: com.dominion.mobile.data.local.LocalModelStore.selected(appContext)?.let{"ondevice:"+it.id}
             ?: directStore.load()?.let{directAccountId()}
     }.getOrNull()
     private fun cloudSession():MobileSession?=runCatching{loadSession()}.getOrNull()
@@ -329,6 +330,9 @@ class CloudAccountRepository(
 
     /** Optional phone-only provider (OpenRouter/Groq/Gemini/custom) with the user's own key. */
     fun directConfigured():Boolean=cloudSession()==null&&engineStore.load()==null&&directStore.load()!=null
+    /** Downloaded on-device model (LiteRT-LM) is active for phone-only use. */
+    fun localModelActive():Boolean=cloudSession()==null&&engineStore.load()==null&&
+        com.dominion.mobile.data.local.LocalModelStore.selected(appContext)!=null
     private fun directMode():Boolean=directConfigured()
     fun directInfo():DirectAiConfig?=directStore.load()
     fun directAccountId():String{
@@ -441,7 +445,7 @@ class CloudAccountRepository(
             return@withLock when(engineConnection.probe()){
                 ProbeResult.Connected, ProbeResult.Offline -> "approved"
                 ProbeResult.Revoked -> "revoked"
-                ProbeResult.Unpaired -> if(directMode()) "approved" else "disconnected"
+                ProbeResult.Unpaired -> if(directMode()||localModelActive()) "approved" else "disconnected"
             }
         }
         if(pair.verifiedAccountId.isNullOrBlank())return@withLock "pending"
@@ -465,7 +469,7 @@ class CloudAccountRepository(
                             CloudAccountSnapshot(status = "approved", accountId = localAccountIdentity(it.deviceId))
                         } ?: CloudAccountSnapshot()
                     ProbeResult.Revoked -> CloudAccountSnapshot(status = "revoked")
-                    ProbeResult.Unpaired -> if (directMode())
+                    ProbeResult.Unpaired -> if (directMode() || localModelActive())
                         CloudAccountSnapshot(status = "approved", accountId = directAccountId())
                     else CloudAccountSnapshot()
                 }
@@ -639,6 +643,11 @@ class CloudAccountRepository(
             if(localMode()){
                 val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload,session_id=sessionPayload).validated()
                 return@withContext engineConnection.complete(request).verified(request.model)
+            }
+            if(localModelActive()){
+                val local=requireNotNull(com.dominion.mobile.data.local.LocalModelStore.selected(appContext))
+                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload).validated()
+                return@withContext com.dominion.mobile.data.local.LocalLlmEngine.complete(appContext,local,request)
             }
             if(directMode()){
                 val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload).validated()

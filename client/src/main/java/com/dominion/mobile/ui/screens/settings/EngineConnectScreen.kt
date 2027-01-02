@@ -97,7 +97,8 @@ fun EngineConnectScreen(
     onBack: (() -> Unit)? = null,
     onCloudAccount: () -> Unit = {},
     onAccountChanged: () -> Unit = {},
-    onSkip: (() -> Unit)? = null
+    onSkip: (() -> Unit)? = null,
+    onOpenLocalModels: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lang = LocalLang.current
@@ -553,6 +554,14 @@ fun EngineConnectScreen(
                             onClick = { selectApiProvider("openrouter"); showApiSheet = true },
                             enabled = !anyBusy
                         ) { Text(tr(lang, "OpenRouter API 키 직접 입력", "Enter an OpenRouter API key")) }
+                        if (onOpenLocalModels != null) {
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = { onOpenLocalModels() },
+                                enabled = !anyBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(tr(lang, "기기 내 로컬 모델 (오프라인)", "On-device local model (offline)")) }
+                        }
                         if (directBusy && !busy) {
                             Text(
                                 tr(lang, "브라우저에서 Google 계정 승인을 기다리는 중…", "Waiting for Google approval in the browser…"),

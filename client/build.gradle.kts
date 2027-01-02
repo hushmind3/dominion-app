@@ -116,6 +116,7 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.code.gson:gson:2.11.0")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.8.0")
     implementation("org.jsoup:jsoup:1.18.3")
     implementation("com.google.zxing:core:3.5.4")
     implementation("androidx.room:room-runtime:2.7.2")

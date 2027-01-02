@@ -55,6 +55,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Dominion">
 
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
         <activity android:name=".platform.web.GovernmentWebActivity"
             android:exported="false" android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />

@@ -63,6 +63,7 @@ import com.dominion.mobile.ui.screens.profile.VaultScreen
 import com.dominion.mobile.ui.screens.settings.AccountScreen
 import com.dominion.mobile.ui.screens.settings.CloudAccountScreen
 import com.dominion.mobile.ui.screens.settings.EngineConnectScreen
+import com.dominion.mobile.ui.screens.settings.LocalModelScreen
 import com.dominion.mobile.ui.screens.settings.AppearanceScreen
 import com.dominion.mobile.ui.screens.settings.BlockedUsersScreen
 import com.dominion.mobile.ui.screens.settings.EditProfileScreen
@@ -100,6 +101,7 @@ fun DominionAppRoot(vm: AppViewModel) {
         var needsSignIn by remember(cloud){mutableStateOf(false)}
         var signedInAccount by remember(cloud){mutableStateOf(cloud.savedAccountId())}
         var showCloudSignIn by remember(cloud){mutableStateOf(false)}
+        var showLocalModels by remember{ mutableStateOf(false) }
         var skippedConnect by remember(connectPrefs){mutableStateOf(connectPrefs.getBoolean("skipped_first_run", false))}
         // One automatic PC → phone persona sync; no sync settings or buttons.
         LaunchedEffect(signedInAccount, cloud) {
@@ -128,6 +130,11 @@ fun DominionAppRoot(vm: AppViewModel) {
                 needsSignIn=false
                 showCloudSignIn=false
             }
+            if (showLocalModels) {
+                BackHandler { showLocalModels = false }
+                LocalModelScreen(onBack = { showLocalModels = false })
+                return@DominionTheme
+            }
             val cloudAccountId = cloud.savedAccountId()
             val cloudSessionPresent = cloud.hasCloudSession()
             when {
@@ -145,7 +152,8 @@ fun DominionAppRoot(vm: AppViewModel) {
                         onSkip = {
                             connectPrefs.edit().putBoolean("skipped_first_run", true).apply()
                             skippedConnect = true
-                        }
+                        },
+                        onOpenLocalModels = { showLocalModels = true }
                     )
                 }
                 else -> {
@@ -441,8 +449,12 @@ fun DominionAppRoot(vm: AppViewModel) {
                         skippedConnect = false
                         signedInAccount = cloud.savedAccountId()
                         needsSignIn = false
-                    }
+                    },
+                    onOpenLocalModels = { nav.navigate(Routes.LOCAL_MODELS) }
                 )
+            }
+            composable(Routes.LOCAL_MODELS) {
+                LocalModelScreen(onBack = { nav.popBackStack() })
             }
             composable(Routes.ACCOUNT) {
                 AccountScreen(

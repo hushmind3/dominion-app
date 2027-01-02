@@ -170,6 +170,13 @@ fun SettingsScreen(
                     })
                 Hairline()
                 SettingsRow(title = tr(lang, "빠른 음성 비서", "Quick voice assistant"), onClick = { onNavigate(Routes.QUICK_ASSISTANT) })
+                Hairline()
+                SettingsRow(
+                    title = tr(lang, "기기 내 로컬 모델", "On-device local models"),
+                    subtitle = com.dominion.mobile.data.local.LocalModelStore.selected(context)?.name
+                        ?: tr(lang, "오프라인 모델 다운로드", "Download offline models"),
+                    onClick = { onNavigate(Routes.LOCAL_MODELS) }
+                )
             }
             SectionLabel(tr(lang, "계정 및 이용", "Account and usage"), Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             SettingsGroup {

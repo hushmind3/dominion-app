@@ -97,3 +97,4 @@
 - **지속성 요구**: 세션 종료·전환·재시작·비서 변경에도 대화·진행 작업·결정이 반드시 이어진다. 장기기억 압축 요약과 자동 메모리 저장(notebook MEMORY/GOALS/LEARNING/PROJECT/DECISIONS/TASKS + memory)을 통해 다음 세션/비서가 맥락을 이어받도록 PC부터 구현한다(수동 저장 의존 금지).
 - 2027-01-02: 위임 작업 완료 결과를 비서 지속 사이드 세션에 1회 기록(`side_chat::append_outcome`)하도록 연결 — 사이드 채팅을 닫았다 열어도 작업 내용이 남고 같은 비서와 계속 대화. branch1·desktop side_chat 테스트 5/5.
 - 2027-01-02: 팀 워커 결과도 `side_chat::append_outcome`으로 각 비서 지속 사이드 세션에 1회 기록(중복 방지) — branch1·desktop.
+- 2027-01-02: `/v1/chat/completions` `localOnly:true` 지원 — `resolve_route` 후보를 `local:true` provider로 제한, free-auto 하네스 경로에 로컬 providerId/model 고정, 로컬 없으면 외부 API 대체 없이 오류(engine_chat 10/10). branch1·desktop.

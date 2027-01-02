@@ -75,3 +75,5 @@
 - 도구 schema가 비는 음성 turn을 일반 문자로 취급해 text-only 후보까지 허용하던 분기를 수정. null=문자, []포함 array=음성 계약으로 native-capable 무료 후보 유지. 실행 도구 subset은 늘리지 않으며 앱 capability 안내는 trusted 전체 공개 목록을 사용.128/128·Worker<DEPLOY_ID> 배포, 마지막 실음성 확인 진행.
 
 - 2027-01-02 PC 비서 지속성. desktop의 기존 notebook에 pending_owner_memory 원문 참조를 통해 개인별 목표·결정·압축 요약을 보존한다. 별도 모델 호출 없이 기존 권한과 저장 범위를 유지한다. 정적 검사 통과, 실행 검증은 docs/SKYDIVE-PC-HANDOFF.md 참조.
+
+- 2027-01-02 제품 기준은 사용자가 소유하는 AI 비서의 정체성·기억·스킬·진행 업무를 기기와 모델이 바뀌어도 유지하는 것이다. [PC 작업 순서와 검증 기준](SKYDIVE-PC-HANDOFF.md) 마지막 항목부터 확인한다.

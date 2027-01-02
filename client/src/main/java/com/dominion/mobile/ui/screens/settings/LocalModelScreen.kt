@@ -36,6 +36,7 @@ import com.dominion.mobile.data.local.LocalLlmEngine
 import com.dominion.mobile.data.local.LocalModelCatalog
 import com.dominion.mobile.data.local.LocalModelCategory
 import com.dominion.mobile.data.local.LocalModelDownloader
+import com.dominion.mobile.data.local.LocalModelSpec
 import com.dominion.mobile.data.local.LocalModelStore
 import com.dominion.mobile.ui.LocalLang
 import com.dominion.mobile.ui.components.ScreenTopBar
@@ -80,7 +81,14 @@ fun LocalModelScreen(onBack: () -> Unit) {
             "npu" -> spec.category == LocalModelCategory.NPU
             else -> true
         }
-    }
+    }.sortedWith(compareBy<LocalModelSpec> { spec ->
+        when {
+            spec.category == LocalModelCategory.NPU && LocalModelCatalog.compatible(spec) -> 0
+            spec.category == LocalModelCategory.NPU -> 1
+            spec.category == LocalModelCategory.UNIVERSAL -> 2
+            else -> 3
+        }
+    })
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().background(p.screen)) {
         ScreenTopBar(title = tr(lang, "기기 내 로컬 모델", "On-device local models"), onBack = onBack)
         Column(

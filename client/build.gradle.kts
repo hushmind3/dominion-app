@@ -58,6 +58,11 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // LiteRT-LM's NPU backend loads the bundled Qualcomm QNN libraries
+            // from applicationInfo.nativeLibraryDir as real files.
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/LICENSE.md"

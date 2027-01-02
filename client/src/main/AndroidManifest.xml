@@ -57,6 +57,12 @@
 
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libQnnHtp.so" android:required="false" />
+        <uses-native-library android:name="libQnnSystem.so" android:required="false" />
+        <uses-native-library android:name="libQnnHtpV79Stub.so" android:required="false" />
+        <uses-native-library android:name="libQnnHtpV79Skel.so" android:required="false" />
+        <uses-native-library android:name="libLiteRtDispatch_Qualcomm.so" android:required="false" />
+        <uses-native-library android:name="libGemmaModelConstraintProvider.so" android:required="false" />
 
         <activity android:name=".platform.web.GovernmentWebActivity"
             android:exported="false" android:screenOrientation="portrait"

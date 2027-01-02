@@ -53,6 +53,14 @@ object LocalModelCatalog {
     private const val E4B = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/"
     val models: List<LocalModelSpec> = listOf(
         LocalModelSpec(
+            "gemma-4-e2b-sm8750", "Gemma 4 E2B · Snapdragon 8 Elite NPU",
+            "Snapdragon 8 Elite(SM8750, Galaxy S25 등) Hexagon NPU 전용 컴파일 모델. 이 기기의 NPU에서 가장 빠르게 답합니다.",
+            "Compiled for the Snapdragon 8 Elite (SM8750) Hexagon NPU (Galaxy S25 etc.); fastest on this device.",
+            3_016_294_400L,
+            "https://huggingface.co/HeaPPor/gemma_4_E2B_it_qualcomm_sm8750/resolve/main/gemma-4-E2B-it_qualcomm_sm8750.litertlm",
+            LocalModelCategory.NPU, "int4", "npu", 8, listOf("sm8750")
+        ),
+        LocalModelSpec(
             "gemma-4-e2b", "Gemma 4 E2B",
             "휴대폰에서 가장 무난한 2.4GB 모델. 비행기 모드에서도 대화·요약·번역을 처리합니다.",
             "The balanced 2.4 GB model for phones. Chat, summaries and translation in airplane mode.",

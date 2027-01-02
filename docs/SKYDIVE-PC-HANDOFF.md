@@ -98,3 +98,4 @@
 - 2027-01-02: 위임 작업 완료 결과를 비서 지속 사이드 세션에 1회 기록(`side_chat::append_outcome`)하도록 연결 — 사이드 채팅을 닫았다 열어도 작업 내용이 남고 같은 비서와 계속 대화. branch1·desktop side_chat 테스트 5/5.
 - 2027-01-02: 팀 워커 결과도 `side_chat::append_outcome`으로 각 비서 지속 사이드 세션에 1회 기록(중복 방지) — branch1·desktop.
 - 2027-01-02: `/v1/chat/completions` `localOnly:true` 지원 — `resolve_route` 후보를 `local:true` provider로 제한, free-auto 하네스 경로에 로컬 providerId/model 고정, 로컬 없으면 외부 API 대체 없이 오류(engine_chat 10/10). branch1·desktop.
+- **모델 자유도 원칙**: 비서·대화·턴별로 다른 모델/같은 모델/번갈아 쓰기 모두 허용. 전역 단일 모델 강제·과도한 제한 금지. draft 단독 차단은 보조 draft 파일에만 한정, localOnly는 PC 전용 요청 범위 제한일 뿐 PC 사용자 모델 선택을 제한하지 않음.

@@ -24,11 +24,16 @@ const binding=(kind,id)=>({
  mentionOnly:true,status:'connected',configured:true,credentialsPresent:{token:true},
 })
 
-test('connection navigation keeps the original seven tabs and no new workspace menu',()=>{
- const ids=[...page.matchAll(/\{id:'(channels|quick-connect|market|installed|skills|plugins|capabilities)'/g)].map(match=>match[1])
- assert.deepEqual(ids,['channels','quick-connect','market','installed','skills','plugins','capabilities'])
+test('connections hub gathers AI services, accounts and extensions in one place',()=>{
+ const ids=[...page.matchAll(/\{id:'(ai|quick-connect|plugins|skills)'/g)].map(match=>match[1])
+ assert.deepEqual(ids,['ai','quick-connect','plugins','skills'])
  assert.equal((page.match(/className="connection-tabs"/g)||[]).length,1)
- assert.match(page,/CapabilitiesPage embedded/)
+ assert.match(page,/<ModelHub embedded\/>/)
+ assert.doesNotMatch(page,/SdkIntegrationPanel|CapabilitiesPage|MCP 마켓/)
+ const shell=readFileSync(resolve(dir,'../src/components/WorkspaceShell.tsx'),'utf8')
+ const nav=shell.slice(shell.indexOf('export const navigation'),shell.indexOf('const items='))
+ assert.doesNotMatch(nav,/id:'models'/)
+ assert.match(nav,/id:'connections',label:'nav\.connections',icon:RadioTower\}/)
 })
 
 test('filters deduplicate catalog and prioritize saved connections',()=>{

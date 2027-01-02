@@ -11,7 +11,6 @@ const CapabilitiesPage=lazy(()=>import('./pages/Capabilities').then(module=>({de
 const MemoryPage=lazy(()=>import('./pages/Memory').then(module=>({default:module.MemoryPage})))
 const RoomsPage=lazy(()=>import('./pages/Rooms').then(module=>({default:module.RoomsPage})))
 const ChatPage=lazy(()=>import('./pages/Chat').then(module=>({default:module.ChatPage})))
-const ModelHub=lazy(()=>import('./pages/Models').then(module=>({default:module.ModelHub})))
 const AgentsPage=lazy(()=>import('./pages/Agents').then(module=>({default:module.AgentsPage})))
 const ExtensionsPage=lazy(()=>import('./pages/Extensions').then(module=>({default:module.ExtensionsPage})))
 const ConnectionsPage=lazy(()=>import('./pages/Connections').then(module=>({default:module.ConnectionsPage})))
@@ -92,7 +91,8 @@ class PageLoadBoundary extends Component<{children:ReactNode},{failed:boolean}>{
 
 function locationState(){
  const raw=window.location.hash.replace(/^#\/?/,'')
- const [name,query]=raw.split('?')
+ const [rawName,query]=raw.split('?')
+ const name=rawName==='models'?'connections':rawName
  const valid=['extensions','capabilities'].includes(name)||navigation.some(group=>group.items.some(item=>item.id===name))
  const params=new URLSearchParams(query)
  return {page:(valid?name:'chat') as PageId,session:params.get('session')||undefined,
@@ -214,7 +214,7 @@ export default function App(){
     <ChatPage key={chatDraft} active={mode==='chat'&&!settingsOpen} sessionId={chatRoute.session} initialAgent={chatRoute.agent} initialProvider={chatRoute.provider} initialModel={chatRoute.model} onSession={id=>{
      setChatRoute(previous=>({...previous,session:id}))
      if(locationState().page==='chat')navigate('chat',id)
-    }} openModels={()=>navigate('models')} openSettings={()=>navigate('settings')} switchMode={switchMode}/>
+    }} openModels={()=>navigate('connections')} openSettings={()=>navigate('settings')} switchMode={switchMode}/>
    </Suspense></PageLoadBoundary></div>}
    {visited.rooms&&<div hidden={mode!=='rooms'} className="h-full page-rooms"><PageLoadBoundary><Suspense fallback={<div role="status" className="p-8 text-sm text-muted">대화 불러오는 중…</div>}><RoomsPage active={mode==='rooms'&&!settingsOpen} openSession={id=>navigate('chat',id)} openSettings={()=>navigate('settings')} switchMode={switchMode}/></Suspense></PageLoadBoundary></div>}
 
@@ -228,7 +228,6 @@ export default function App(){
       {page==='home'&&<HomePage navigate={navigate} pendingApprovals={pending}/>} 
       {page==='capabilities'&&<CapabilitiesPage navigate={navigate}/>}
       {page==='memory'&&<MemoryPage/>}
-      {page==='models'&&<ModelHub/>}
       {page==='agents'&&<AgentsPage/>}
       {page==='pairing'&&<PairingPage/>}
       {page==='peers'&&<PeersPage/>}

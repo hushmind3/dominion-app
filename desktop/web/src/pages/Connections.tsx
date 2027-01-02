@@ -1,7 +1,10 @@
+import {SiteLoginsPanel} from '../components/SiteLoginsPanel'
+import {AccountMcpConnections} from './extensions/AccountMcpConnections'
+import {MailPanel} from '../components/MailPanel'
 import {useMemo,useState} from 'react'
 import {
- Activity,Blocks,BookOpenText,Check,ExternalLink,Filter,Globe2,
- Link2,LoaderCircle,MessageCircle,PackagePlus,Plus,RadioTower,
+ Activity,Blocks,BookOpenText,Check,Cpu,ExternalLink,Filter,Globe2,
+ Link2,LoaderCircle,MessageCircle,PackagePlus,Minus,Plus,RadioTower,
  Search,Send,Server,Settings2,ShieldCheck,Sparkles,Trash2,UsersRound,X,
 } from 'lucide-react'
 import {DialogBackdrop,DialogPanel} from '../components/Dialog'
@@ -11,15 +14,14 @@ import {del,post} from '../api'
 import {Action,FormField,Notice,Panel,useRemote} from '../components/UI'
 import {t,useLocale,type LocaleKey} from '../i18n'
 import {ExtensionsPage,type ExtensionTab} from './Extensions'
-import {SdkIntegrationPanel} from './extensions/SdkIntegrationPanel'
-import {CapabilitiesPage} from './Capabilities'
+import {ModelHub} from './Models'
 import {ConnectedAccounts} from '../components/ConnectedAccounts'
 import {
  type ChannelEntry,type ChannelBinding,type ChannelDraft,channelsByKind,
  visibleChannelCatalog,channelDraftMissing,channelStatusTone,
 } from '../utils/connectionState'
 
-type Section='channels'|'quick-connect'|'capabilities'|ExtensionTab
+type Section='ai'|'channels'|'quick-connect'|'capabilities'|ExtensionTab
 type Editor={entry:ChannelEntry;record:ChannelDraft}
 const groups=[
  {id:'all',name:'conn.group.all'},
@@ -245,7 +247,8 @@ export function ConnectionsPage({kind,embedded=false}:{kind?:string;embedded?:bo
  const agents=useRemote<any[]>('/api/agents',[])
  const rooms=useRemote<any[]>('/api/rooms',[])
  const providers=useRemote<any[]>('/api/providers',[])
- const [section,setSection]=useState<Section>('channels')
+ const [section,setSection]=useState<Section>(kind?'channels':'ai')
+  const [account,setAccount]=useState<'github'|'mail'|'site'|null>(null)
  const [query,setQuery]=useState('')
  const [category,setCategory]=useState('all')
  const [onlyConfigured,setOnlyConfigured]=useState(false)
@@ -264,13 +267,10 @@ export function ConnectionsPage({kind,embedded=false}:{kind?:string;embedded?:bo
  const outbound=channels.value.filter(channel=>channel.status==='outbound_ready').length
  const ready=registry.value.filter(entry=>entry.available).length
  const tabs=[
-  {id:'channels',label:t('conn.tab.channels'),icon:RadioTower},
-  {id:'quick-connect',label:t('conn.tab.quickConnect'),icon:Link2},
-  {id:'market',label:'MCP 마켓',icon:Blocks},
-  {id:'installed',label:t('ext.tab.installed'),icon:Server},
+  {id:'ai',label:t('conn.tab.ai'),icon:Cpu},
+  {id:'quick-connect',label:t('conn.tab.accounts'),icon:Link2},
+  {id:'plugins',label:t('conn.tab.tools'),icon:PackagePlus},
   {id:'skills',label:t('ext.tab.skills'),icon:BookOpenText},
-  {id:'plugins',label:t('ext.tab.plugins'),icon:PackagePlus},
-  {id:'capabilities',label:english?'Built-in tools':'기본 도구',icon:Sparkles},
  ] as const
  const openEditor=(entry:ChannelEntry,existing?:ChannelBinding)=>{
   if(!entry.available)return
@@ -332,10 +332,29 @@ export function ConnectionsPage({kind,embedded=false}:{kind?:string;embedded?:bo
     <Icon size={15}/>{label}
    </Button>)}
   </nav>}
-  {section==='quick-connect'&&<ConnectedAccounts/>}
-  {section==='capabilities'&&<CapabilitiesPage embedded navigate={page=>setSection(page==='extensions'?'market':'channels')}/>}
-  {!embedded&&section==='plugins'&&<SdkIntegrationPanel/>}
-  {section!=='channels'&&section!=='quick-connect'&&section!=='capabilities'&&<ExtensionsPage key={section} section={section} embedded/>}
+ {section==='ai'&&<ModelHub embedded/>}
+ {section==='quick-connect'&&<div className="space-y-4">
+  <div>
+   <h2 className="m-0 text-ui-subtitle font-bold text-ink">{english?'Accounts':'계정 연결'}</h2>
+   <p className="mt-1 text-ui-xs text-muted">{english?'Choose a service to view its connection settings.':'서비스를 선택해 연결 설정을 확인하세요.'}</p>
+  </div>
+  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+   {([
+    {id:'github',label:'GitHub',description:english?'Connect a GitHub account':'GitHub 계정 연결',icon:Link2},
+    {id:'mail',label:english?'Email':'이메일',description:'Gmail · 네이버 · Outlook (IMAP/SMTP)',icon:Send},
+          {id:'site',label:english?'Website logins':'웹사이트 로그인',description:english?'Save a site login for approved browser use':'사이트별 로그인 저장 · 브라우저 사용 승인',icon:ShieldCheck},
+   ] as const).map(({id,label,description,icon:Icon})=><button type="button" key={id} aria-expanded={account===id} onClick={()=>setAccount(account===id?null:id)} className="flex w-full items-center gap-3 rounded-xl border border-divider bg-white p-4 text-left hover:bg-surface-soft focus-visible:outline focus-visible:outline-2">
+    <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-subtle text-brand"><Icon size={19}/></span>
+    <span className="min-w-0 flex-1"><strong className="block text-ui-body text-ink">{label}</strong><span className="block text-ui-xs text-muted">{description}</span></span>
+          {account===id?<Minus size={16} aria-hidden="true"/>:<Plus size={16} aria-hidden="true"/>}
+   </button>)}
+  </div>
+  <div hidden={account!=='github'}><ConnectedAccounts/></div>
+  <div hidden={account!=='mail'}><MailPanel/></div>
+        {account==='site'&&<SiteLoginsPanel/>}
+  <AccountMcpConnections onMarket={()=>setSection('market')}/>
+ </div>}
+  {(section==='plugins'||section==='skills')&&<ExtensionsPage key={section} section={section} embedded/>}
   {section==='channels'&&<>
    <div className="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
     {[

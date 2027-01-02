@@ -72,15 +72,12 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
  const [chatModeOverride,setChatModeOverride]=useState<{scope?:string;mode:ConversationMode}>();
  const [override,setOverride]=useState<ModelOverride>();
  const defaultAgent=agents.value.find(agent=>agent.id==='default')||agents.value.find(agent=>agent.name==='기본값')||agents.value.find(agent=>agent.id==='general');
- const interactionMode:ConversationMode=(()=>{
-  if(chatModeOverride&&chatModeOverride.scope===current)return chatModeOverride.mode
-  try{const stored=localStorage.getItem('dominion.chat.mode.'+(current||'new'));if(stored==='chat'||stored==='auto'||stored==='agent')return stored}catch{}
-  return (current?selectedSession?.agentId:initialAgent)?'agent':'auto'
- })();
- const agentMode=interactionMode==='agent';
- const autoMode=interactionMode==='auto';
- useEffect(()=>{if(chatModeOverride&&chatModeOverride.scope===current){try{localStorage.setItem('dominion.chat.mode.'+(current||'new'),chatModeOverride.mode)}catch{}}},[chatModeOverride,current]);
- const agentId=agentMode?((agentChoice?.scope===current?agentChoice?.id:undefined)??selectedSession?.agentId??(!current?initialAgent:undefined)??defaultAgent?.id??''):'';
+ // One assistant for every conversation: chat and work run together in auto
+ // mode. Internal workers (team/delegate) stay invisible behind this persona.
+ const interactionMode:ConversationMode='auto'
+ const agentMode=false
+ const autoMode=true
+ const agentId=''
  const activeAgent=agents.value.find(agent=>agent.id===agentId);
  const manual=override&&override.scope===current?override:
   !current&&initialProvider?{providerId:initialProvider,model:initialModel??''}:undefined;
@@ -565,9 +562,9 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
    }
    streamStarted=true;
    await streamChat({
-    sessionId:id,clientTurnId,agentId:agentMode?agentId:undefined,directChat:interactionMode==='chat',interactionMode,
+    sessionId:id,clientTurnId,agentId:agentMode?agentId:undefined,directChat:false,interactionMode,
     providerId:agentMode?manual?.providerId:providerId,model:agentMode?manual?.model:model,input:skill?.prompt??text,
-    toolsEnabled:!skill&&routeWithTools(interactionMode,toolsEnabled),toolsExecutionEnabled:!skill&&routeWithTools(interactionMode,toolsEnabled),autoLearning:!skill&&agentMode&&autoLearn,attachmentIds,
+    toolsEnabled:!skill&&routeWithTools(interactionMode,toolsEnabled),toolsExecutionEnabled:!skill&&routeWithTools(interactionMode,toolsEnabled),autoLearning:!skill&&autoLearn,attachmentIds,
     reasoningLanguage:reasoningKo?'ko':'original',reasoningEffort:effectiveReasoningEffort||undefined,thinking:conversationThinking(effectiveReasoningEffort,effectiveThinkingEnabled,canDisableThinking),
    },event=>{
     if(controller.signal.aborted||stoppingRef.current||stream.current!==controller)return;
@@ -748,7 +745,7 @@ export function ChatPage({sessionId,initialAgent,initialProvider,initialModel,on
        {(agentMode||autoMode)&&<ExecutionPermissions active={active} open={permissionOpen} onOpenChange={open=>{setPermissionOpen(open);if(open){setShowSettings(false);setModelMenu(false)}}} onError={setError} onChanged={label=>setCommandInfo(t('chat.perm.changed',{label}))}/>}
 
        <ReasoningSelect value={effectiveReasoningEffort} onChange={effort=>{setReasoningEffort(effort);if(effort)setThinkingEnabled(effort!=='none');else resetConversationThinking()}} model={selectedModel} requireCatalog={selectedProvider?.kind==='codex'} defaultLabel={activeAgent?.reasoningEffort?`에이전트 설정 (${activeAgent.reasoningEffort})`:t('chat.reasoningAuto')} className="chat-reasoning !h-7 !w-auto !border-0 !bg-transparent !py-1 !pl-1.5 !pr-6 !text-ui-tiny !font-semibold !text-ink-muted"/>
-       <SelectInput aria-label="대화 모드 및 에이전트 선택" value={agentMode?agentId:autoMode?'__auto__':''} onChange={e=>{if(e.target.value&&e.target.value!=='__auto__')chooseAgent(e.target.value);else{setChatModeOverride({scope:current,mode:e.target.value==='__auto__'?'auto':'chat'});setPermissionOpen(false)}}} className="chat-agent !h-7 !w-auto !max-w-[140px] !border-0 !bg-transparent !py-1 !pl-1.5 !pr-6 !text-ui-tiny !font-semibold !text-ink-muted"><option value="__auto__">대화 · 작업 자동</option><option value="">대화만</option>{agents.value.map(a=><option key={a.id} value={a.id}>{'에이전트 · '+a.name}</option>)}</SelectInput>
+
        <ConversationSettings open={showSettings} onOpenChange={open=>{setShowSettings(open);if(open){setPermissionOpen(false);setModelMenu(false)}}} showReasoning={showReasoning} setShowReasoning={setShowReasoning} reasoningKo={reasoningKo} setReasoningKo={setReasoningKo} thinkingEnabled={effectiveThinkingEnabled} setThinkingEnabled={setThinkingEnabled} canDisableThinking={canDisableThinking} reasoningEffort={effectiveReasoningEffort} setReasoningEffort={setReasoningEffort} toolsEnabled={(agentMode||autoMode)&&toolsEnabled} setToolsEnabled={setToolsEnabled} autoLearn={agentMode&&autoLearn} setAutoLearn={setAutoLearn} optionsBusy={!agentMode&&!autoMode} learning={learning} learnDisabled={!agentMode||!current||Boolean(selectedSession?.roomId)||busy} onLearn={learnSession}/>
       </div>
       <div className="ml-auto flex items-center gap-2">

@@ -85,3 +85,9 @@
 - 현행 기준은 `main` + `origin/design/portable-harness-v2`의 `docs/PORTABLE-HARNESS-V2.md`이며, 제품 구조는 **비서(에이전트=페르소나) 중심**이다: 비서별 사이드 대화는 지속 세션 1개, 그룹방은 초대 방식, 연동은 채팅이 아니라 비서(페르소나·모델·스킬·세션) 단위.
 - 이후 구현·커밋은 `dominion-app`은 `main`에, `dominion-branch1`은 `origin/branch1`에 직접 한다. 이 문서의 앞선 체크포인트·미완 목록은 역사 기록으로만 보존한다.
 - 2027-01-02 구현 1단계(비서 체계): 위임·팀 작업에 `(상위 대화, 비서)` 키의 지속 사이드 세션(`side_chat::session_id/ensure_session`)을 만들어 job.input `sideSessionId`로 전달, `TeamWorkflowPanel` 사이드 채팅 링크가 이 세션을 열도록 변경(실행 세션은 예산·워크트리 격리 유지). branch1·desktop 동일 적용, side_chat/tool_delegation/team_orchestrator 테스트·web typecheck/build 통과. 비서 정의/페르소나/세션 동기화와 초대형 그룹방은 다음 단계.
+
+## 2027-01-02 사용자 정정 — 폰 비서=내 로컬 비서 전체, 유료/상품 요소 제거
+- 폰 기본 프리셋(몽글·모모·루나·테오·하루 같은 자체 캐릭터)은 쓰지 않는다. PC 로컬에 있는 비서/페르소나(Overlord 9인: ainz, albedo, aura, cocytus, demiurge, mare, pandora-actor, sebas, shalltear 포함)를 전부 폰으로 불러와 비서로 쓴다(동기화 시 전원 반영).
+- 무료 앱이므로 젤리·티켓·플랜·크레딧·상점/구매처럼 유료·상품성 요소는 걷어낸다. 기존의 불필요한 기능·화면도 정리한다.
+- 지향점: 글로벌 기준, OpenClaw처럼 많이 내려받는 앱. 비서/페르소나·스킬을 공유·설치할 수 있는 개방형 구조로 확산.
+- 다음 구현 순서: ① PC 에이전트/페르소나 정의를 폰으로 동기화해 폰 비서 목록을 PC 비서 전체로 대체(프리셋 제거) ② 젤리/플랜/크레딧/티켓 등 유료·상품 UI·로직 제거 ③ 비서/스킬 공유·설치(OpenClaw식) 기반 마련.

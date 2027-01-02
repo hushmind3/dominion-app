@@ -84,3 +84,4 @@
 - 이 문서와 `skydive/astra-pc-fix` 브랜치는 **구 패러다임(스카이다이브/Astra PC 이식) 기록**이다. 더 이상 이 브랜치를 기준으로 작업하거나 체리픽하지 않는다.
 - 현행 기준은 `main` + `origin/design/portable-harness-v2`의 `docs/PORTABLE-HARNESS-V2.md`이며, 제품 구조는 **비서(에이전트=페르소나) 중심**이다: 비서별 사이드 대화는 지속 세션 1개, 그룹방은 초대 방식, 연동은 채팅이 아니라 비서(페르소나·모델·스킬·세션) 단위.
 - 이후 구현·커밋은 `dominion-app`은 `main`에, `dominion-branch1`은 `origin/branch1`에 직접 한다. 이 문서의 앞선 체크포인트·미완 목록은 역사 기록으로만 보존한다.
+- 2027-01-02 구현 1단계(비서 체계): 위임·팀 작업에 `(상위 대화, 비서)` 키의 지속 사이드 세션(`side_chat::session_id/ensure_session`)을 만들어 job.input `sideSessionId`로 전달, `TeamWorkflowPanel` 사이드 채팅 링크가 이 세션을 열도록 변경(실행 세션은 예산·워크트리 격리 유지). branch1·desktop 동일 적용, side_chat/tool_delegation/team_orchestrator 테스트·web typecheck/build 통과. 비서 정의/페르소나/세션 동기화와 초대형 그룹방은 다음 단계.

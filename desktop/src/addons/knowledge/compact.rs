@@ -250,6 +250,7 @@ pub async fn run(
         "updatedAt":chrono::Utc::now().to_rfc3339(),"sourceRows":cut,"inputTokensEstimated":used}),
         )
         .ok_or("대화 요약을 저장하지 못했습니다. 원문은 보존했습니다.")?;
+    crate::addons::continuity::compact(state,session,&summary,&through);
     state.store.audit(
         "session.compacted",
         json!({"sessionId":session,"summarized":cut}),

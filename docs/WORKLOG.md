@@ -477,3 +477,5 @@ Cloudflare API GET settings/deployments로 운영 dominion-cloud v44(<DEPLOY_ID>
 - 그동안 라이브 `dominion-cloud` 번들에만 패치돼 있던 기능을 `cloud-relay/` 소스로 옮겼다. 동적 loopback CORS와 데스크톱 `POST /v1/auth/google/code` 교환은 e5e0dda/6435735에 이미 있었고, PC 기기 중계(등록·long-poll·100초 대기·25초 상한·SSE 재구성·모델명), 계정 스냅숏 `/v1/sync`, D1 스키마, 크론 정리, `google_desktop_client_id` 공개 설정을 `device_relay.js` / `migrations/0015_device_relay.sql` / `index.js`에 반영했다.
 - 라이브 번들(2026-12-13 10:48 KST 배포 version <VERSION_ID>)과 같은 입력으로 등록 응답, `/v1/models` 목록, `/v1/sync` 성공·충돌·오류, 중계 JSON 본문, SSE 청크를 대조해 동일함을 확인했다. `ext/strata` 모델 슬롯은 소스에 원래 없었고, 남아 있던 "Strata · " 표시 접두어도 기기 모델 이름에서 제거한다.
 - 실제 Worker 재배포는 하지 않았다(PC/맥DOMINION이 라이브를 쓰는 중). `npm --prefix cloud-relay test` 140/140 통과(기존 130 + `device_relay.test.js` 10).
+
+- 2027-01-02 PC 비서 지속성. desktop의 기존 notebook에 pending_owner_memory 원문 참조를 통해 개인별 목표·결정·압축 요약을 보존한다. 별도 모델 호출 없이 기존 권한과 저장 범위를 유지한다. 정적 검사 통과, 실행 검증은 docs/SKYDIVE-PC-HANDOFF.md 참조.

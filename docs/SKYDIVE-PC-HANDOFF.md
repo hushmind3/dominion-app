@@ -99,3 +99,7 @@
 - 2027-01-02: 팀 워커 결과도 `side_chat::append_outcome`으로 각 비서 지속 사이드 세션에 1회 기록(중복 방지) — branch1·desktop.
 - 2027-01-02: `/v1/chat/completions` `localOnly:true` 지원 — `resolve_route` 후보를 `local:true` provider로 제한, free-auto 하네스 경로에 로컬 providerId/model 고정, 로컬 없으면 외부 API 대체 없이 오류(engine_chat 10/10). branch1·desktop.
 - **모델 자유도 원칙**: 비서·대화·턴별로 다른 모델/같은 모델/번갈아 쓰기 모두 허용. 전역 단일 모델 강제·과도한 제한 금지. draft 단독 차단은 보조 draft 파일에만 한정, localOnly는 PC 전용 요청 범위 제한일 뿐 PC 사용자 모델 선택을 제한하지 않음.
+
+## 2027-01-02 PC 지속성 이식
+- branch1 5cb0d3242 기반. 명시적 목표·후속 작업·결정을 메시지와 원자적으로 예약하고 턴 종료, 세션/비서 전환, 창 종료, 보관, 서버 시작에 재처리. desktop의 conversation_notebook GOALS/MEMORY와 기존 리비전을 사용한다. 압축 요약도 해당 비서 범위에 저장. 사이드 대화는 동일 비서와 기존 모델 선택 유지.
+- 두 PC 소스의 tsc --noEmit 및 rustc typed HIR 검사 통과. 폴더 생성 금지로 실행 파일 재빌드·Rust 테스트·신규 4317 경로 검증 보류. 폰 미변경.

@@ -75,6 +75,26 @@ fn update(
     Ok(vec![(HISTORY.into(), row)])
 }
 
+pub(crate) fn append(
+    state: &AppState, session: &str, agent: Option<&str>, path: &str,
+    entry: &str, source: Option<&str>,
+) -> Result<(), String> {
+    let id = scope(None, agent);
+    match state.store.mutate_record(BOOK, &id, json!({"id":id,"docs":{}}), |book| {
+        let mut revisions = update(book, path, "append", entry, None)?;
+        for (_, row) in &mut revisions {
+            row["sourceMessageId"] = json!(source);
+            row["sessionId"] = json!(session);
+            row["source"] = json!("automatic_checkpoint");
+        }
+        Ok(revisions)
+    }) {
+        Ok(_) => Ok(()),
+        Err(e) if e == "unchanged" => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 type Failure = (StatusCode, Json<Value>);
 fn bad(msg: &str) -> Failure {
     (StatusCode::BAD_REQUEST, Json(json!({"error":msg})))

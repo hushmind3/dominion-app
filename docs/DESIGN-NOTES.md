@@ -234,3 +234,5 @@
 - 개발자 판단: Core/Harness/음성/영속 runner/UI interpreter를 한 거대 클래스/엔진으로 합치는 대신 같은 task/run/step ID·상태·grant/승인·취소·receipt·재개 계약을 공유하게 한다. 공개모듈을 전체 교체할지 일부 알고리즘을 대체할지는 동등한 과제/비용/데이터보존/복구 검증 후 선택한다.
 - NoHarry는 실제 MIT Android embedded runtime·선택적 QuickJS/서명 package·확인/rollback 구현이 있어 심층 비교 가치가 있다. 그렇다고 피클의 동일 완성품/자동 보안 보장으로 보지 않는다. Guappa의 compose_email은 실제 발송이 아니므로 tool수로 완주능력 판단 금지. A2UI는 실제 alpha이며 현재 자체screen/runtime를 검증 없이 교체하지 않는다.
 - 우선순위 제안: (1) 기존 요청을 보존하는 영속 업무 상태/재개 연결 (2) 실제 tool 실행·중복방지·실패복구/receipt (3) 같은업무의 승인/입력/진행/결과 SDUI 연결 (4) 동일문자/음성 경로 인수. 원래 음성/Telecom 요구를 폐기하는 것이 아니며 중단된 OS adapter소스는 보존하고 미검증으로 표시한다. 사용자 확정/새로운 전체SDK교체 승인으로 기록하지 않는다.
+
+- 2027-01-02 PC 비서 지속성. desktop의 기존 notebook에 pending_owner_memory 원문 참조를 통해 개인별 목표·결정·압축 요약을 보존한다. 별도 모델 호출 없이 기존 권한과 저장 범위를 유지한다. 정적 검사 통과, 실행 검증은 docs/SKYDIVE-PC-HANDOFF.md 참조.

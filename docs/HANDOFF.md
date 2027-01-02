@@ -73,3 +73,5 @@
 
 - 실제 own QA dispatch의 기존 private grant로 합성 질문을 조회하여 GPT-OSS120B의 짧은 검색 가능 응답 확인. 실제 전화에서의 부정 반복이 별도로 남아 있었으므로 성공으로 덮지 않는다.
 - 도구 schema가 비는 음성 turn을 일반 문자로 취급해 text-only 후보까지 허용하던 분기를 수정. null=문자, []포함 array=음성 계약으로 native-capable 무료 후보 유지. 실행 도구 subset은 늘리지 않으며 앱 capability 안내는 trusted 전체 공개 목록을 사용.128/128·Worker<DEPLOY_ID> 배포, 마지막 실음성 확인 진행.
+
+- 2027-01-02 PC 비서 지속성. desktop의 기존 notebook에 pending_owner_memory 원문 참조를 통해 개인별 목표·결정·압축 요약을 보존한다. 별도 모델 호출 없이 기존 권한과 저장 범위를 유지한다. 정적 검사 통과, 실행 검증은 docs/SKYDIVE-PC-HANDOFF.md 참조.

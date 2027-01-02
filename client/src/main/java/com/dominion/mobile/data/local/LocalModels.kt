@@ -53,6 +53,14 @@ object LocalModelCatalog {
     private const val E4B = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/"
     val models: List<LocalModelSpec> = listOf(
         LocalModelSpec(
+            "qwen3-0.6b-fast", "Qwen3 0.6B · 빠른 대화",
+            "0.35GB 초소형 고속 모델. 비행기 모드의 짧은 대화·질문·요약에 가장 빠르게 답합니다. (GPU 시도 후 CPU 자동 폴백)",
+            "The 0.35 GB ultra-light fast model for quick chat, questions and summaries in airplane mode (GPU first, CPU fallback).",
+            347_251_840L,
+            "https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/main/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm",
+            LocalModelCategory.UNIVERSAL, "int4", "gpu", 4
+        ),
+        LocalModelSpec(
             "gemma-4-e2b-sm8750", "Gemma 4 E2B · Snapdragon 8 Elite NPU",
             "Snapdragon 8 Elite(SM8750, Galaxy S25 등) Hexagon NPU 전용 컴파일 모델. 이 기기의 NPU에서 가장 빠르게 답합니다.",
             "Compiled for the Snapdragon 8 Elite (SM8750) Hexagon NPU (Galaxy S25 etc.); fastest on this device.",
@@ -264,21 +272,32 @@ object LocalLlmEngine {
         }
     }
 
-    private fun buildPrompt(request: CloudCompletionRequest): String {
-        val parts = ArrayList<String>()
-        if (!request.identity.isNullOrBlank()) parts += request.identity!!.trim()
-        request.messages.takeLast(8).forEach { message ->
-            val text = message.content.trim().take(1600)
+    private data class LocalPrompt(val system: String, val user: String)
+
+    private fun buildPrompt(request: CloudCompletionRequest, spec: LocalModelSpec): LocalPrompt {
+        val compact = spec.id.startsWith("qwen3") || spec.sizeBytes < 500_000_000L
+        val systemBudget = if (compact) 620 else 5200
+        val transcriptBudget = if (compact) 420 else 5000
+        val rawIdentity = request.identity?.trim().orEmpty()
+        // Drop the LocalIdentityDocs wrapper explanation; smaller models take
+        // that meta sentence literally as their persona.
+        val identity = rawIdentity.lineSequence()
+            .dropWhile { it.startsWith("[Persistent device identity documents") }
+            .joinToString("\n").trim()
+        val concise = "You are DOMINION, the user's own personal AI assistant. Keep the persona, memory and skills below. Reply naturally in the user's language. Remember previous turns and never act like you are meeting the user for the first time. Do not output JSON or tool calls."
+        val system = (concise + (if (identity.isNotBlank()) "\n\n" + identity else "")).take(systemBudget)
+        val turns = request.messages.filter { it.role != "system" }
+        val maxTurns = if (compact) 4 else 8
+        val perTurn = if (compact) 220 else 900
+        val transcript = StringBuilder()
+        turns.takeLast(maxTurns).forEach { message ->
+            val text = message.content.trim().take(perTurn)
             if (text.isEmpty()) return@forEach
-            val label = when (message.role) {
-                "assistant" -> "Assistant"
-                "system" -> "System"
-                else -> "User"
-            }
-            parts += "$label: $text"
+            if (transcript.isNotEmpty()) transcript.append('\n')
+            transcript.append(if (message.role == "assistant") "Assistant: " else "User: ").append(text)
         }
-        parts += "Assistant:"
-        return parts.joinToString("\n\n").take(6000)
+        transcript.append("\nAssistant:")
+        return LocalPrompt(system, transcript.toString().take(transcriptBudget))
     }
 
     suspend fun complete(
@@ -298,14 +317,14 @@ object LocalLlmEngine {
                     loadedId = spec.id
                 }
                 val active = engine ?: throw EngineRequestException(0, "local_model_unavailable")
-                val prompt = buildPrompt(request)
+                val prompt = buildPrompt(request, spec)
                 val conversation = active.createConversation(
                     com.google.ai.edge.litertlm.ConversationConfig(
-                        systemInstruction = request.identity?.takeIf { it.isNotBlank() }?.let { Contents.of(it) }
+                        systemInstruction = prompt.system.takeIf { it.isNotBlank() }?.let { Contents.of(it) }
                     )
                 )
                 val reply = conversation.use { session ->
-                    val message = session.sendMessage(prompt)
+                    val message = session.sendMessage(prompt.user)
                     message.contents.contents.mapNotNull { (it as? Content.Text)?.text }.joinToString("").trim()
                 }
                 if (reply.isEmpty()) throw EngineRequestException(0, "local_model_empty")

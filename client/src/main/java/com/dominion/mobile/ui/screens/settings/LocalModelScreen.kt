@@ -83,9 +83,10 @@ fun LocalModelScreen(onBack: () -> Unit) {
         }
     }.sortedWith(compareBy<LocalModelSpec> { spec ->
         when {
+            spec.id == "qwen3-0.6b-fast" -> -1
             spec.category == LocalModelCategory.NPU && LocalModelCatalog.compatible(spec) -> 0
             spec.category == LocalModelCategory.NPU -> 1
-            spec.category == LocalModelCategory.UNIVERSAL -> 2
+            spec.category == LocalModelCategory.GPU -> 2
             else -> 3
         }
     })

@@ -324,4 +324,56 @@ class EnginePairingFlowTest {
         assertEquals("revoked", (repo.state.value as EngineUiState.Error).code)
     }
 
+    @Test fun pairDiscoveredUsesLanOriginWithoutQrOrTailscale() = runBlocking {
+        val lanOrigin = "http://192.168.0.20:4317"
+        val statuses = ArrayDeque(listOf(
+            EngineHttpResponse(200, """{"status":"pending"}"""),
+            EngineHttpResponse(200, """{"status":"approved","device_token":"$deviceToken"}""")
+        ))
+        val transport = FakeTransport { call ->
+            when (call.url) {
+                "$lanOrigin/api/pair/start" -> {
+                    assertEquals("POST", call.method)
+                    assertTrue(call.body!!.contains("\"code\":\"$code\""))
+                    started()
+                }
+                "$lanOrigin/api/pair/status?request_id=$requestId" -> {
+                    assertEquals("$pollToken", call.headers["X-Pair-Token"])
+                    statuses.removeFirst()
+                }
+                "$lanOrigin/api/health" -> {
+                    assertEquals("Bearer $deviceToken", call.headers["Authorization"])
+                    EngineHttpResponse(200, okHealth("집 PC"))
+                }
+                else -> error("unexpected request ${call.url}")
+            }
+        }
+        val storage = MemoryStorage()
+        val repo = EngineConnectionRepository(
+            storage, EnginePairingClient(transport), nowSeconds = { 1000L }, pollIntervalMs = 0L
+        )
+        assertTrue(repo.pairDiscovered(lanOrigin, code, 1300L, "집 PC", "내 폰"))
+        val saved = storage.session!!
+        assertEquals(lanOrigin, saved.origin)
+        assertEquals("lan", saved.tier)
+        assertEquals(deviceToken, saved.token)
+        assertEquals("집 PC", saved.name)
+        assertTrue(repo.state.value is EngineUiState.Connected)
+
+        // Public, https or malformed discovery origins are rejected before any request.
+        val before = transport.calls.size
+        for (bad in listOf(
+            "http://8.8.8.8:4317",
+            "https://house-pc.tailxxxx.ts.net",
+            "http://192.168.0.20:4317/path",
+            "http://192.168.0.20"
+        )) {
+            assertFalse(bad, repo.pairDiscovered(bad, code, 1300L, "집 PC", "내 폰"))
+            assertEquals("invalid_input", (repo.state.value as EngineUiState.Error).code)
+        }
+        assertFalse(repo.pairDiscovered(lanOrigin, code, 999L, "집 PC", "내 폰"))
+        assertEquals("code_expired", (repo.state.value as EngineUiState.Error).code)
+        assertEquals(before, transport.calls.size)
+    }
+
 }

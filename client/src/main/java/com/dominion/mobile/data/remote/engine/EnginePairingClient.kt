@@ -197,23 +197,27 @@ class EnginePairingClient internal constructor(
         return EngineHealth(status, apiVersion.toInt(), name, authenticated)
     }
 
+    /** Tailscale Serve (https ts.net) or same-Wi-Fi LAN http origin. */
+    private fun normalizeOrigin(origin: String): String =
+        if (origin.startsWith("http://")) EngineUrlPolicy.normalize(origin, lanEnabled = true)
+        else EngineUrlPolicy.normalize(origin)
+
     suspend fun startPair(
         origin: String,
-        payload: PairPayload,
+        code: String,
         deviceId: String,
         deviceName: String,
         appVersion: String
     ): PairStartResponse {
-        // QR/pair origins are always the Tailscale Serve tier.
-        val base = EngineUrlPolicy.normalize(origin)
+        val base = normalizeOrigin(origin)
         require(base == origin) { "invalid_origin" }
-        require(validPairCode(payload.code)) { "invalid_pair" }
+        require(validPairCode(code)) { "invalid_pair" }
         require(runCatching { UUID.fromString(deviceId).toString() == deviceId }.getOrDefault(false)) { "invalid_device" }
         val name = sanitizeDeviceName(deviceName) ?: throw IllegalArgumentException("invalid_device_name")
         require(appVersion.matches(Regex("[A-Za-z0-9._-]{1,32}"))) { "invalid_app_version" }
         val body = JsonObject().apply {
             addProperty("v", 1)
-            addProperty("code", payload.code)
+            addProperty("code", code)
             addProperty("device_id", deviceId)
             addProperty("device_name", name)
             addProperty("app", "dominion-app")
@@ -233,7 +237,7 @@ class EnginePairingClient internal constructor(
     }
 
     suspend fun pollStatus(origin: String, requestId: String, pollToken: String): PairStatusResponse {
-        val base = EngineUrlPolicy.normalize(origin)
+        val base = normalizeOrigin(origin)
         require(base == origin) { "invalid_origin" }
         require(runCatching { UUID.fromString(requestId).toString() == requestId }.getOrDefault(false)) { "invalid_request" }
         require(validPollToken(pollToken)) { "invalid_poll_token" }

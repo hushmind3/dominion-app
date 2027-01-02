@@ -45,10 +45,13 @@ pub struct AppState {
     /// Short-lived QR/setup-code pairing state (hashes only) for the phone
     /// engine contract in docs/TAILSCALE-PLAN.md.
     pub engine_pair: Arc<crate::api::engine_pair::EnginePairState>,
+    /// Cloud-free PC-to-PC link and sync state (`_dominion-peer._tcp`).
+    pub peer_sync: Arc<crate::api::peer_sync::PeerSyncState>,
 }
 
 impl AppState {
     pub fn new(config: Config, store: Store, vault: Vault) -> Self {
+        let peer_sync = Arc::new(crate::api::peer_sync::PeerSyncState::new(&config.data_dir));
         let bus = Bus::new(store.clone());
         let instance_id = std::env::var("DOMINION_ENGINE_INSTANCE")
             .ok()
@@ -75,6 +78,7 @@ impl AppState {
             plugin_host_operation: Arc::new(tokio::sync::Mutex::new(())),
             managed_apps: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             engine_pair: Arc::new(crate::api::engine_pair::EnginePairState::default()),
+            peer_sync,
         }
     }
 

@@ -9,6 +9,7 @@ const ko = {
   'nav.models': '모델 관리',
   'nav.agents': '에이전트',
   'nav.pairing': '휴대폰 연결',
+  'nav.peers': 'PC 연결',
   'nav.connections': '연결 · 채널',
   'nav.memory': '메모리',
   'nav.activity': '실행 기록',

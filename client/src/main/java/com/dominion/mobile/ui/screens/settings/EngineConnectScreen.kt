@@ -46,10 +46,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dominion.mobile.DominionApplication
 import com.dominion.mobile.data.model.CharacterShape
 import com.dominion.mobile.data.model.Lang
+import com.dominion.mobile.data.remote.engine.DiscoveredPc
 import com.dominion.mobile.data.remote.engine.EngineUiState
-import com.dominion.mobile.data.remote.engine.EngineUrlPolicy
 import com.dominion.mobile.data.remote.engine.PairPayload
 import com.dominion.mobile.data.remote.engine.PairQrCodec
+import com.dominion.mobile.data.remote.engine.discoverLocalPcs
 import com.dominion.mobile.data.remote.engine.sanitizeDeviceName
 import com.dominion.mobile.platform.ContactQr
 import com.dominion.mobile.platform.attachments.CameraCapture
@@ -68,9 +69,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private fun engineErrorText(lang: Lang, code: String): String = when (code) {
-    "invalid_code" -> tr(lang, "연결 코드가 올바르지 않습니다. 새 QR 코드를 만들어 주세요.", "That code is not valid. Create a new QR code on your PC.")
-    "code_expired", "expired", "expired_or_consumed" -> tr(lang, "코드가 만료되었습니다. 새 QR 코드를 만들어 주세요.", "The code expired. Create a new QR code on your PC.")
-    "code_in_use" -> tr(lang, "이미 다른 기기에서 사용한 코드입니다. 새 QR 코드를 만들어 주세요.", "That code was already used by another device. Create a new QR code on your PC.")
+    "invalid_code" -> tr(lang, "연결 코드가 올바르지 않습니다. PC 화면에서 새 연결 코드를 만들어 주세요.", "That code is not valid. Create a new pairing code on your PC.")
+    "code_expired", "expired", "expired_or_consumed" -> tr(lang, "코드가 만료되었습니다. PC 화면에서 새 연결 코드를 만들어 주세요.", "The code expired. Create a new pairing code on your PC.")
+    "code_in_use" -> tr(lang, "이미 다른 기기에서 사용한 코드입니다. PC 화면에서 새 연결 코드를 만들어 주세요.", "That code was already used by another device. Create a new pairing code on your PC.")
     "denied" -> tr(lang, "집 PC에서 연결을 거부했습니다.", "The connection was denied on your PC.")
     "rate_limited" -> tr(lang, "시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.", "Too many attempts. Please try again shortly.")
     "revoked" -> tr(lang, "집 PC에서 연결이 해제되었습니다. 다시 페어링하세요.", "This PC connection was revoked. Pair again.")
@@ -109,6 +110,17 @@ fun EngineConnectScreen(
     var busy by remember { mutableStateOf(false) }
     var pairingJob by remember { mutableStateOf<Job?>(null) }
     var captureTarget by remember { mutableStateOf<CameraCapture.Target?>(null) }
+    var discovered by remember { mutableStateOf<List<DiscoveredPc>>(emptyList()) }
+
+    val discoverActive = engineState !is EngineUiState.Connected &&
+        engineState !is EngineUiState.Pending && !busy
+    LaunchedEffect(discoverActive) {
+        if (!discoverActive) {
+            discovered = emptyList()
+            return@LaunchedEffect
+        }
+        discoverLocalPcs(context).collect { discovered = it }
+    }
 
     suspend fun reloadAccount(afterConnect: Boolean) {
         runCatching { cloud.syncIdentityFromEngine() }
@@ -139,6 +151,26 @@ fun EngineConnectScreen(
             busy = true
             try {
                 val ok = repo.pair(payload, deviceName)
+                if (ok) reloadAccount(true)
+                else message = engineErrorText(lang, (repo.state.value as? EngineUiState.Error)?.code.orEmpty())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = engineErrorText(lang, "offline")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun startDiscoveredPairing(pc: DiscoveredPc) {
+        if (busy || pairingJob?.isActive == true) return
+        message = ""
+        val deviceName = (android.os.Build.MODEL ?: "Android").let { sanitizeDeviceName(it) ?: "Android" }
+        pairingJob = scope.launch {
+            busy = true
+            try {
+                val ok = repo.pairDiscovered(pc.origin, pc.code, pc.exp, pc.name, deviceName)
                 if (ok) reloadAccount(true)
                 else message = engineErrorText(lang, (repo.state.value as? EngineUiState.Error)?.code.orEmpty())
             } catch (cancelled: CancellationException) {
@@ -365,6 +397,25 @@ fun EngineConnectScreen(
                     }
                 }
                 else -> {
+                    if (discovered.isNotEmpty()) {
+                        Text(
+                            tr(lang, "같은 Wi-Fi의 PC", "PCs on this Wi-Fi"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = p.textSecondary
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        discovered.forEach { pc ->
+                            OutlinedButton(
+                                onClick = { startDiscoveredPairing(pc) },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(pc.name)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
                     Button(onClick = { openCamera() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text(tr(lang, "QR 스캔", "Scan QR"))
                     }
@@ -374,8 +425,8 @@ fun EngineConnectScreen(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        tr(lang, "폰에 Tailscale 앱을 설치·로그인한 뒤 PC 화면의 QR 코드를 스캔하세요.",
-                            "Install and sign in to Tailscale on this phone, then scan the QR code shown on your PC."),
+                        tr(lang, "같은 Wi-Fi의 PC는 자동으로 찾습니다. 외부에서는 폰에 Tailscale 앱을 설치·로그인한 뒤 PC 화면의 QR 코드를 스캔하세요.",
+                            "PCs on the same Wi-Fi are found automatically. Away from home, install and sign in to Tailscale on this phone and scan the QR code on your PC."),
                         style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
                     )
                 }

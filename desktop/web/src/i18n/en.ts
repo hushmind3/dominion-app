@@ -10,6 +10,7 @@ const en: Record<LocaleKey, string> = {
   'nav.models': 'Models',
   'nav.agents': 'Agents',
   'nav.pairing': 'Phone connection',
+  'nav.peers': 'PC link',
   'nav.connections': 'Connections',
   'nav.memory': 'Memory',
   'nav.activity': 'Activity',

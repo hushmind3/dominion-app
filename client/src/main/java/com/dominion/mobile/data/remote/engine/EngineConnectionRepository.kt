@@ -122,18 +122,61 @@ class EngineConnectionRepository(
             _state.value = EngineUiState.Error("invalid_input", "invalid_input")
             return@withLock false
         }
-        if (payload.exp <= nowSeconds()) {
-            _state.value = EngineUiState.Error("code_expired", "code_expired")
+        performPairLocked(origin, "tailscale", payload.code, payload.exp, payload.name, name)
+    }
+
+    /**
+     * Same-Wi-Fi pairing from mDNS discovery: no QR, no Tailscale app, no typed
+     * address. The discovered origin is already an RFC1918 `http://ip:port`
+     * address produced by the PC's own `_dominion._tcp` advertisement.
+     */
+    suspend fun pairDiscovered(
+        origin: String,
+        code: String,
+        exp: Long,
+        name: String,
+        deviceName: String
+    ): Boolean = lock.withLock {
+        val device = sanitizeDeviceName(deviceName)
+        if (device == null) {
+            _state.value = EngineUiState.Error("invalid_input", "invalid_input")
             return@withLock false
+        }
+        val normalized = runCatching { EngineUrlPolicy.normalize(origin, lanEnabled = true) }.getOrNull()
+        if (normalized == null || normalized != origin || !origin.startsWith("http://")) {
+            _state.value = EngineUiState.Error("invalid_input", "invalid_input")
+            return@withLock false
+        }
+        val pairName = name.takeIf {
+            it.isNotEmpty() && it.length <= 40 && it.none(Char::isISOControl) && it.trim() == it
+        }
+        if (pairName == null || !validPairCode(code) || exp !in 1..4_102_444_800L) {
+            _state.value = EngineUiState.Error("invalid_input", "invalid_input")
+            return@withLock false
+        }
+        performPairLocked(normalized, "lan", code, exp, pairName, device)
+    }
+
+    private suspend fun performPairLocked(
+        origin: String,
+        tier: String,
+        code: String,
+        exp: Long,
+        displayName: String,
+        deviceName: String
+    ): Boolean {
+        if (exp <= nowSeconds()) {
+            _state.value = EngineUiState.Error("code_expired", "code_expired")
+            return false
         }
         _state.value = EngineUiState.Checking
         try {
-            val start = client.startPair(origin, payload, storage.deviceId(), name, appVersion)
-            _state.value = EngineUiState.Pending(start.requestId, payload.name, payload.exp)
+            val start = client.startPair(origin, code, storage.deviceId(), deviceName, appVersion)
+            _state.value = EngineUiState.Pending(start.requestId, displayName, exp)
             var issuedToken: String? = null
             var lastTransient: IOException? = null
             while (issuedToken == null) {
-                if (nowSeconds() > payload.exp) break
+                if (nowSeconds() > exp) break
                 try {
                     val status = client.pollStatus(origin, start.requestId, start.pollToken)
                     lastTransient = null
@@ -144,13 +187,13 @@ class EngineConnectionRepository(
                 } catch (error: EngineRequestException) {
                     // Terminal answers: 403 denied/bad_poll_token, 410 expired_or_consumed, 429...
                     _state.value = EngineUiState.Error(error.code, error.code)
-                    return@withLock false
+                    return false
                 } catch (error: IOException) {
                     // A dropped phone network does not invalidate the pending code.
                     lastTransient = error
                 }
                 if (issuedToken != null) break
-                val remainingSeconds = payload.exp - nowSeconds()
+                val remainingSeconds = exp - nowSeconds()
                 if (remainingSeconds < 0) break
                 delay(minOf(pollIntervalMs, remainingSeconds * 1000 + 1).coerceAtLeast(0L))
             }
@@ -158,42 +201,42 @@ class EngineConnectionRepository(
             if (token == null) {
                 val code = if (lastTransient != null) "offline" else "expired"
                 _state.value = EngineUiState.Error(code, code)
-                return@withLock false
+                return false
             }
             // Refresh the PC display name with the newly issued token. This is
             // best-effort: token delivery already succeeded, so keep the QR name.
-            var finalName = payload.name
+            var finalName = displayName
             try {
-                val health = client.health(origin, token)
+                val health = client.health(origin, token, lanEnabled = tier == "lan")
                 if (health.authenticated) finalName = health.name
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // keep payload.name
+                // keep displayName
             }
             val session = EngineSession(
                 origin = origin,
                 name = finalName,
                 token = token,
                 deviceId = storage.deviceId(),
-                tier = "tailscale",
+                tier = tier,
                 pairedAt = nowSeconds()
             ).validated()
             storage.save(session)
             _state.value = connected(session)
-            true
+            return true
         } catch (cancelled: CancellationException) {
             restoreState()
             throw cancelled
         } catch (error: EngineRequestException) {
             _state.value = EngineUiState.Error(error.code, error.code)
-            false
+            return false
         } catch (error: IOException) {
             _state.value = EngineUiState.Error("offline", "offline")
-            false
+            return false
         } catch (error: Exception) {
             _state.value = EngineUiState.Error("invalid_response", "invalid_response")
-            false
+            return false
         }
     }
 

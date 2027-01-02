@@ -257,10 +257,18 @@ class CloudAccountRepository(
 
     private var identitySyncCheckedAt = 0L
 
-    /** Automatic PC → on-device identity/documents sync (no user action). */
+    /** Automatic bidirectional PC <-> phone identity/documents sync. */
     suspend fun syncIdentityFromEngine(force: Boolean = false) {
         val now = android.os.SystemClock.elapsedRealtime()
         if (!force && identitySyncCheckedAt != 0L && now - identitySyncCheckedAt < 30_000L) return
+        val synced = runCatching {
+            com.dominion.mobile.data.remote.engine.DocsSync.sync(appContext, engineConnection)
+        }.getOrDefault(false)
+        if (synced) {
+            identitySyncCheckedAt = now
+            return
+        }
+        // Older PC engines without /v1/pc/sync fall back to the one-way pull.
         val docs = engineConnection.identityDocs() ?: return
         identitySyncCheckedAt = now
         withContext(Dispatchers.IO) {

@@ -347,6 +347,18 @@ class EngineConnectionRepository(
         }
     }
 
+    /** Best-effort bidirectional document sync; null keeps local state and cursor. */
+    suspend fun syncDocs(cursor: Long, lamport: Long, ops: List<EngineSyncOp>): EngineSyncResult? {
+        val session = current() ?: return null
+        return try {
+            withFailover(session) { client.syncDocs(it, cursor, lamport, ops) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Compatibility wrapper for callers that only need SOUL. */
     suspend fun identitySoul(): String? = identityDocs()?.soul?.takeIf { it.isNotBlank() }
 

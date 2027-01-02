@@ -20,6 +20,24 @@ data class EngineIdentityDocs(
         "EngineIdentityDocs(soul=${soul.length}, user=${user.length}, memory=${memory.length}, skills=${skills.length}, docs=${docs.length})"
 }
 
+/** One document change in the paired phone <-> PC LWW op-log. */
+data class EngineSyncOp(
+    val doc: String,
+    val value: String,
+    val lamport: Long,
+    val opId: String,
+    val updatedAt: String = ""
+)
+
+/** Result of one bidirectional identity/document sync round. */
+data class EngineSyncResult(
+    val cursor: Long,
+    val lamport: Long,
+    val hasMore: Boolean,
+    val docs: Map<String, String>,
+    val ops: List<EngineSyncOp>
+)
+
 /** One PC chat session that the paired phone can list and continue. */
 data class EngineConversation(val id: String, val title: String, val updatedAt: Long)
 /** One transcript message of a PC chat session. */

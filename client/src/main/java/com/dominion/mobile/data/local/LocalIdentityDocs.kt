@@ -122,6 +122,35 @@ object LocalIdentityDocs {
         return changed
     }
 
+    /** Canonical sync values: SOUL is raw instructions; other docs are Markdown. */
+    fun canonicalDocs(context: Context): Map<String, String> {
+        val soul = read(context, SOUL).replace("\r\n", "\n")
+        val lines = soul.lines()
+        val body = if (lines.firstOrNull()?.trim()?.startsWith("# SOUL") == true) lines.drop(1) else lines
+        return linkedMapOf(
+            "soul" to body.joinToString("\n").trim(),
+            "user" to read(context, USER).replace("\r\n", "\n").trim(),
+            "memory" to read(context, MEMORY).replace("\r\n", "\n").trim(),
+            "skills" to read(context, SKILLS).replace("\r\n", "\n").trim(),
+            "docs" to read(context, DOCS_MD).replace("\r\n", "\n").trim()
+        )
+    }
+
+    /** Applies a merged canonical value from the PC op-log to the local file. */
+    @Synchronized
+    fun applyCanonical(context: Context, doc: String, value: String): Boolean {
+        val clean = value.replace("\r\n", "\n").trim()
+        if (clean.isEmpty()) return false
+        return when (doc) {
+            "soul" -> syncSoulFromPc(context, clean)
+            "user" -> writeSynced(context, USER, "USER", clean)
+            "memory" -> writeSynced(context, MEMORY, "MEMORY", clean)
+            "skills" -> writeSynced(context, SKILLS, "SKILLS", clean)
+            "docs" -> writeSynced(context, DOCS_MD, "DOCS", clean)
+            else -> false
+        }
+    }
+
     /** System-prompt block shared by every inference route (PC, cloud, local). */
     fun promptBlock(context: Context?): String {
         if (context == null) return ""

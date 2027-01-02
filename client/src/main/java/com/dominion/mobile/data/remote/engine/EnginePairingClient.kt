@@ -3,6 +3,7 @@ package com.dominion.mobile.data.remote.engine
 import com.dominion.mobile.data.remote.CloudCompletionRequest
 import com.dominion.mobile.data.remote.CloudCompletionResponse
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
@@ -293,6 +294,63 @@ class EnginePairingClient internal constructor(
             docs = text("docs"),
             updatedAt = text("updatedAt")
         )
+    }
+
+    /** Bidirectional identity/document sync: push local ops, pull merged heads. */
+    suspend fun syncDocs(
+        session: EngineSession,
+        cursor: Long,
+        lamport: Long,
+        ops: List<EngineSyncOp>
+    ): EngineSyncResult {
+        require(EngineSession.validToken(session.token)) { "invalid_token" }
+        val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
+        require(base == session.origin) { "invalid_origin" }
+        val payload = JsonObject().apply {
+            addProperty("cursor", cursor)
+            addProperty("lamport", lamport)
+            add("ops", JsonArray().apply {
+                ops.take(50).forEach { op ->
+                    add(JsonObject().apply {
+                        addProperty("doc", op.doc)
+                        addProperty("value", op.value)
+                        addProperty("lamport", op.lamport)
+                        addProperty("opId", op.opId)
+                        addProperty("updatedAt", op.updatedAt)
+                    })
+                }
+            })
+        }
+        val response = send(
+            "POST", base, "/v1/pc/sync", token = session.token,
+            body = payload.toString(), maxBytes = 512 * 1024
+        )
+        if (response.code == 401) {
+            val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
+            throw EngineRequestException(401, code)
+        }
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        val root = parseObject(response.body)
+        val nextCursor = root.long("cursor") ?: throw EngineRequestException(200, "invalid_response")
+        val nextLamport = root.long("lamport") ?: 0L
+        val hasMore = root.get("hasMore")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false
+        val docs = LinkedHashMap<String, String>()
+        root.get("docs")?.takeIf { it.isJsonObject }?.asJsonObject?.entrySet()?.forEach { (key, value) ->
+            if (key in setOf("soul", "user", "memory", "skills", "docs") && value.isJsonPrimitive && value.asJsonPrimitive.isString) {
+                docs[key] = value.asString
+            }
+        }
+        if (docs.isEmpty()) throw EngineRequestException(200, "invalid_response")
+        val remoteOps = ArrayList<EngineSyncOp>()
+        root.get("ops")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { element ->
+            val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val doc = obj.string("doc") ?: return@forEach
+            val value = obj.string("value") ?: return@forEach
+            val opLamport = obj.long("lamport") ?: return@forEach
+            val opId = obj.string("opId") ?: return@forEach
+            remoteOps.add(EngineSyncOp(doc, value, opLamport, opId, obj.string("updatedAt") ?: ""))
+        }
+        return EngineSyncResult(nextCursor, nextLamport, hasMore, docs, remoteOps)
     }
 
     /** Compatibility wrapper for callers that only need the PC SOUL. */

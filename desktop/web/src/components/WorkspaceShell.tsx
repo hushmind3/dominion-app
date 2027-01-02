@@ -49,12 +49,12 @@ export function WorkspaceSidebar({page,open,collapsed,online,running,pending,onN
   </aside>
  </>
 }
-export function SettingsHeader({page,online,onClose}:{page:PageId;online:boolean;onClose:()=>void}){
+export function SettingsHeader({page,online,onClose}:{page:PageId;online:boolean;build?:{branch:string;commit:string}|null;onClose:()=>void}){
  useLocale()
  const selected=items.find(x=>x.id===page)
  return <header className="flex h-13 shrink-0 items-center gap-3 border-b border-divider bg-surface px-4">
   <Settings size={17} className="text-muted"/><h1 className="min-w-0 flex-1 truncate text-ui-base font-semibold text-ink">{selected?t(selected.label):t('nav.settings')}</h1>
-  <span className={'hidden items-center gap-1.5 text-ui-tiny sm:inline-flex '+(online?'text-emerald-700':'text-rose-600')}><i className={'size-1.5 rounded-full '+(online?'bg-emerald-500':'bg-rose-500')}/>{online?t('shell.connected'):t('shell.disconnected')}</span>
+  <span className={'inline-flex size-2 rounded-full '+(online?'bg-emerald-500':'bg-rose-400')} title={online?t('shell.connected'):t('shell.disconnected')} aria-label={online?t('shell.connected'):t('shell.disconnected')}/>
   <Button variant="ghost" size="icon" aria-label={t('rooms.close')} onClick={onClose}><X size={18}/></Button>
  </header>
 }

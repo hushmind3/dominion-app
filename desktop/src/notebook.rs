@@ -77,10 +77,10 @@ fn update(
 
 pub(crate) fn append(
     state: &AppState, session: &str, agent: Option<&str>, path: &str,
-    entry: &str, source: Option<&str>,
+    entry: &str, source: Option<&str>, checkpoint: Option<&crate::db::MemoryCheckpoint>,
 ) -> Result<(), String> {
     let id = scope(None, agent);
-    match state.store.mutate_record(BOOK, &id, json!({"id":id,"docs":{}}), |book| {
+    match state.store.mutate_record_if_pending(BOOK, &id, json!({"id":id,"docs":{}}), checkpoint, |book| {
         let old=book["docs"][path]["text"].as_str().unwrap_or("");
         let next=crate::addons::continuity::merge(old,entry).ok_or("unchanged")?;
         let mut revisions = update(book, path, "set", &next, None)?;
@@ -92,7 +92,7 @@ pub(crate) fn append(
         Ok(revisions)
     }) {
         Ok(_) => Ok(()),
-        Err(e) if e == "unchanged" => Ok(()),
+        Err(e) if e == "unchanged" || e == "checkpoint_superseded" => Ok(()),
         Err(e) => Err(e),
     }
 }

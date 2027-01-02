@@ -618,7 +618,7 @@ private fun ConnectionBanner(state: ConnectionState, onRetry: () -> Unit, onSett
     val message = when (state) {
         ConnectionState.CONNECTING -> tr(lang, "서버 연결 중", "Connecting to server")
         ConnectionState.OFFLINE -> tr(lang, "서버 연결 끊김 · 저장된 대화", "Offline · cached conversations")
-        ConnectionState.AUTH_REQUIRED -> tr(lang, "Google 로그인 필요", "Google sign-in required")
+        ConnectionState.AUTH_REQUIRED -> tr(lang, "PC 연결 또는 Google 로그인 필요", "Connect a PC or sign in with Google")
         ConnectionState.UNAVAILABLE -> tr(lang, "서버 응답 오류", "Server response unavailable")
         ConnectionState.CONNECTED -> return
     }

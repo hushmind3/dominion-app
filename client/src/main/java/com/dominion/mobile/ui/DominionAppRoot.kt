@@ -1,5 +1,7 @@
 package com.dominion.mobile.ui
 
+import android.content.Context
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
@@ -93,10 +95,12 @@ fun DominionAppRoot(vm: AppViewModel) {
             (context.applicationContext as com.dominion.mobile.DominionApplication).container
         }
         val cloud = remember(container){container.cloudAccount}
+        val connectPrefs = remember(context){context.applicationContext.getSharedPreferences("dominion.connection_ui", Context.MODE_PRIVATE)}
         val authLifecycle = LocalLifecycleOwner.current
         var needsSignIn by remember(cloud){mutableStateOf(false)}
         var signedInAccount by remember(cloud){mutableStateOf(cloud.savedAccountId())}
         var showCloudSignIn by remember(cloud){mutableStateOf(false)}
+        var skippedConnect by remember(connectPrefs){mutableStateOf(connectPrefs.getBoolean("skipped_first_run", false))}
         // One automatic PC → phone persona sync; no sync settings or buttons.
         LaunchedEffect(signedInAccount, cloud) {
             if (signedInAccount != null) runCatching { cloud.syncIdentityFromEngine() }
@@ -115,8 +119,11 @@ fun DominionAppRoot(vm: AppViewModel) {
                 }
             }
         }
-        if (showCloudSignIn || signedInAccount == null || (needsSignIn && state.call==null)) {
+        val connectGate = showCloudSignIn || signedInAccount == null || (needsSignIn && state.call==null)
+        if (connectGate && !(skippedConnect && !showCloudSignIn && !needsSignIn)) {
             val signedIn = {
+                connectPrefs.edit().putBoolean("skipped_first_run", false).apply()
+                skippedConnect = false
                 signedInAccount=cloud.savedAccountId()
                 needsSignIn=false
                 showCloudSignIn=false
@@ -131,7 +138,15 @@ fun DominionAppRoot(vm: AppViewModel) {
                 }
                 cloudAccountId == null && !cloudSessionPresent -> {
                     // No Cloud session: default to the "connect your home PC" entry.
-                    EngineConnectScreen(vm, onCloudAccount = { showCloudSignIn=true }, onAccountChanged = signedIn)
+                    EngineConnectScreen(
+                        vm,
+                        onCloudAccount = { showCloudSignIn=true },
+                        onAccountChanged = signedIn,
+                        onSkip = {
+                            connectPrefs.edit().putBoolean("skipped_first_run", true).apply()
+                            skippedConnect = true
+                        }
+                    )
                 }
                 else -> {
                     // Existing Cloud account flow is unchanged.
@@ -422,6 +437,8 @@ fun DominionAppRoot(vm: AppViewModel) {
                     onBack = { nav.popBackStack() },
                     onCloudAccount = { showCloudSignIn = true },
                     onAccountChanged = {
+                        connectPrefs.edit().putBoolean("skipped_first_run", false).apply()
+                        skippedConnect = false
                         signedInAccount = cloud.savedAccountId()
                         needsSignIn = false
                     }

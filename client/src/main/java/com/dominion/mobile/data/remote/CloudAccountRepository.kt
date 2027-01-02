@@ -232,6 +232,8 @@ class CloudAccountRepository(
 
     private val appContext = context.applicationContext
     private val store = EncryptedRecordStore(appContext, "dominion_cloud_session", MobileSession::class.java)
+    private val directStore = DirectAiStore(appContext)
+    private val directClient = DirectAiClient()
     private val lock = Mutex()
     private val hybrid = EncryptedRecordStore(appContext, "dominion_hybrid", HybridGrant::class.java)
     @Volatile private var offlineBinding: String? = null
@@ -318,11 +320,31 @@ class CloudAccountRepository(
         val cloud=loadSession()
         if(cloud!=null)cloud.verifiedAccountId?.takeIf{it.isNotBlank()}
         else engineStore.load()?.let{localAccountIdentity(it.deviceId)}
+            ?: directStore.load()?.let{directAccountId()}
     }.getOrNull()
     private fun cloudSession():MobileSession?=runCatching{loadSession()}.getOrNull()
     /** True when any cloud login record exists (including a pending sign-in). */
     internal fun hasCloudSession():Boolean=cloudSession()!=null
     private fun localMode():Boolean=engineConnectionMode(cloudSession()!=null,engineStore.load()!=null)=="local"
+
+    /** Optional phone-only provider (OpenRouter/Groq/Gemini/custom) with the user's own key. */
+    fun directConfigured():Boolean=cloudSession()==null&&engineStore.load()==null&&directStore.load()!=null
+    private fun directMode():Boolean=directConfigured()
+    fun directInfo():DirectAiConfig?=directStore.load()
+    fun directAccountId():String{
+        val cfg=directStore.load()?:return "direct:unset"
+        val digest=MessageDigest.getInstance("SHA-256")
+            .digest((cfg.provider+"\u0000"+cfg.baseUrl+"\u0000"+cfg.model).toByteArray(Charsets.UTF_8))
+            .joinToString(""){"%02x".format(it)}
+        return "direct:"+digest.take(24)
+    }
+    fun saveDirectAi(config:DirectAiConfig){directStore.save(config)}
+    fun clearDirectAi(){directStore.clear()}
+    suspend fun connectOpenRouterWithGoogle():DirectAiConfig{
+        val config=OpenRouterMobileOAuth(appContext).connect()
+        directStore.save(config)
+        return config
+    }
     private val api = Retrofit.Builder().baseUrl("$CLOUD_ORIGIN/")
         .client(OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).connectTimeout(15,TimeUnit.SECONDS)
@@ -419,7 +441,7 @@ class CloudAccountRepository(
             return@withLock when(engineConnection.probe()){
                 ProbeResult.Connected, ProbeResult.Offline -> "approved"
                 ProbeResult.Revoked -> "revoked"
-                ProbeResult.Unpaired -> "disconnected"
+                ProbeResult.Unpaired -> if(directMode()) "approved" else "disconnected"
             }
         }
         if(pair.verifiedAccountId.isNullOrBlank())return@withLock "pending"
@@ -443,7 +465,9 @@ class CloudAccountRepository(
                             CloudAccountSnapshot(status = "approved", accountId = localAccountIdentity(it.deviceId))
                         } ?: CloudAccountSnapshot()
                     ProbeResult.Revoked -> CloudAccountSnapshot(status = "revoked")
-                    ProbeResult.Unpaired -> CloudAccountSnapshot()
+                    ProbeResult.Unpaired -> if (directMode())
+                        CloudAccountSnapshot(status = "approved", accountId = directAccountId())
+                    else CloudAccountSnapshot()
                 }
             }
             val auth = "Bearer ${pair.token}"
@@ -615,6 +639,11 @@ class CloudAccountRepository(
             if(localMode()){
                 val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload,session_id=sessionPayload).validated()
                 return@withContext engineConnection.complete(request).verified(request.model)
+            }
+            if(directMode()){
+                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload).validated()
+                val config=requireNotNull(directStore.load())
+                return@withContext directClient.complete(config,request)
             }
             withSessionToken{token->
                 val owner = requireNotNull(cloudSession()?.takeIf { it.token == token }?.verifiedAccountId)

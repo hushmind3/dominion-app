@@ -46,6 +46,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dominion.mobile.DominionApplication
 import com.dominion.mobile.data.model.CharacterShape
 import com.dominion.mobile.data.model.Lang
+import com.dominion.mobile.data.remote.DIRECT_PROVIDER_PRESETS
+import com.dominion.mobile.data.remote.DirectAiConfig
+import com.dominion.mobile.data.remote.sanitizeDirectConfig
 import com.dominion.mobile.data.remote.engine.DiscoveredPc
 import com.dominion.mobile.data.remote.engine.EngineUiState
 import com.dominion.mobile.data.remote.engine.PairPayload
@@ -93,7 +96,8 @@ fun EngineConnectScreen(
     vm: AppViewModel,
     onBack: (() -> Unit)? = null,
     onCloudAccount: () -> Unit = {},
-    onAccountChanged: () -> Unit = {}
+    onAccountChanged: () -> Unit = {},
+    onSkip: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lang = LocalLang.current
@@ -111,6 +115,13 @@ fun EngineConnectScreen(
     var pairingJob by remember { mutableStateOf<Job?>(null) }
     var captureTarget by remember { mutableStateOf<CameraCapture.Target?>(null) }
     var discovered by remember { mutableStateOf<List<DiscoveredPc>>(emptyList()) }
+    var showPcConnect by remember { mutableStateOf(false) }
+    var showApiSheet by remember { mutableStateOf(false) }
+    var apiProvider by remember { mutableStateOf(DIRECT_PROVIDER_PRESETS.first().id) }
+    var apiKeyInput by remember { mutableStateOf("") }
+    var apiModelInput by remember { mutableStateOf(DIRECT_PROVIDER_PRESETS.first().defaultModel) }
+    var apiBaseUrlInput by remember { mutableStateOf(DIRECT_PROVIDER_PRESETS.first().baseUrl) }
+    var directBusy by remember { mutableStateOf(false) }
 
     val discoverActive = engineState !is EngineUiState.Connected &&
         engineState !is EngineUiState.Pending && !busy
@@ -140,6 +151,69 @@ fun EngineConnectScreen(
             }
         } else if (afterConnect) {
             onAccountChanged()
+        }
+    }
+
+    fun startOpenRouterGoogle() {
+        if (busy || directBusy) return
+        message = ""
+        scope.launch {
+            directBusy = true
+            try {
+                container.cloudAccount.connectOpenRouterWithGoogle()
+                reloadAccount(true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = tr(lang, "Google 계정으로 OpenRouter를 연결하지 못했습니다. 브라우저에서 승인을 마친 뒤 다시 시도해 주세요.",
+                    "Could not connect OpenRouter with Google. Finish approval in the browser and try again.")
+            } finally {
+                directBusy = false
+            }
+        }
+    }
+
+    fun selectApiProvider(presetId: String) {
+        val preset = DIRECT_PROVIDER_PRESETS.firstOrNull { it.id == presetId } ?: return
+        val previous = DIRECT_PROVIDER_PRESETS.firstOrNull { it.id == apiProvider }
+        apiProvider = preset.id
+        if (preset.needsBaseUrl) {
+            if (apiBaseUrlInput.trim() == previous?.baseUrl || apiBaseUrlInput.isBlank()) apiBaseUrlInput = ""
+        } else {
+            apiBaseUrlInput = preset.baseUrl
+        }
+        if (apiModelInput.isBlank() || apiModelInput == previous?.defaultModel) apiModelInput = preset.defaultModel
+    }
+
+    fun saveDirectApi() {
+        if (busy || directBusy) return
+        val preset = DIRECT_PROVIDER_PRESETS.firstOrNull { it.id == apiProvider } ?: return
+        val config = DirectAiConfig(
+            provider = preset.id,
+            label = preset.label,
+            baseUrl = apiBaseUrlInput.trim(),
+            model = apiModelInput.trim(),
+            apiKey = apiKeyInput.trim()
+        )
+        if (sanitizeDirectConfig(config) == null) {
+            message = tr(lang, "API 키와 모델·주소를 확인해 주세요. 주소는 https://로 시작해야 합니다.",
+                "Check the API key, model and address. The address must start with https://.")
+            return
+        }
+        message = ""
+        scope.launch {
+            directBusy = true
+            try {
+                container.cloudAccount.saveDirectAi(config)
+                apiKeyInput = ""
+                reloadAccount(true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = tr(lang, "API 키를 저장하지 못했습니다.", "Could not save the API key.")
+            } finally {
+                directBusy = false
+            }
         }
     }
 
@@ -329,7 +403,7 @@ fun EngineConnectScreen(
                 Text("Dominion", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = p.textPrimary)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    tr(lang, "가입 없이 집 PC에 바로 연결", "Connect directly to your home PC, no sign-up"),
+                    tr(lang, "PC 연결도, Google 계정 시작도 선택하면 됩니다", "Connect a PC or start with Google — your choice"),
                     style = MaterialTheme.typography.titleSmall, color = p.textSecondary, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(18.dp))
@@ -397,38 +471,131 @@ fun EngineConnectScreen(
                     }
                 }
                 else -> {
-                    if (discovered.isNotEmpty()) {
-                        Text(
-                            tr(lang, "같은 Wi-Fi의 PC", "PCs on this Wi-Fi"),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = p.textSecondary
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        discovered.forEach { pc ->
-                            OutlinedButton(
-                                onClick = { startDiscoveredPairing(pc) },
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(pc.name)
-                            }
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    Button(onClick = { openCamera() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text(tr(lang, "QR 스캔", "Scan QR"))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { photo.launch("image/*") }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text(tr(lang, "사진에서 QR 읽기", "Read QR from photo"))
-                    }
-                    Spacer(Modifier.height(10.dp))
+                    val anyBusy = busy || directBusy
                     Text(
-                        tr(lang, "같은 Wi-Fi의 PC는 자동으로 찾습니다. 외부에서는 폰에 Tailscale 앱을 설치·로그인한 뒤 PC 화면의 QR 코드를 스캔하세요.",
-                            "PCs on the same Wi-Fi are found automatically. Away from home, install and sign in to Tailscale on this phone and scan the QR code on your PC."),
+                        tr(lang, "어떻게 시작할까요?", "How do you want to start?"),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = p.textSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = { startOpenRouterGoogle() },
+                        enabled = !anyBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (directBusy && !busy) tr(lang, "브라우저에서 승인하세요…", "Approve in the browser…")
+                            else tr(lang, "Google / OpenRouter로 시작", "Start with Google / OpenRouter"))
+                    }
+                    Text(
+                        tr(lang, "Google 계정으로 OpenRouter에 가입·승인하면 API 키가 자동으로 연결됩니다. 무료 모델은 제공자 정책에 따라 대화 내용이 학습에 쓰일 수 있습니다.",
+                            "Sign in to OpenRouter with Google and approve to connect an API key automatically. Free models may use content for training under the provider's policy."),
                         style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
                     )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { showApiSheet = !showApiSheet; showPcConnect = false },
+                        enabled = !anyBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(tr(lang, "API 키 직접 입력", "Enter an API key")) }
+                    if (showApiSheet) {
+                        Spacer(Modifier.height(8.dp))
+                        Column(
+                            Modifier.fillMaxWidth().background(p.screen, RoundedCornerShape(14.dp)).padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(tr(lang, "업체 선택", "Provider"), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+                            DIRECT_PROVIDER_PRESETS.chunked(2).forEach { rowPresets ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowPresets.forEach { preset ->
+                                        val selected = apiProvider == preset.id
+                                        if (selected) {
+                                            Button(onClick = { selectApiProvider(preset.id) }, enabled = !anyBusy,
+                                                modifier = Modifier.weight(1f)) { Text(preset.label, maxLines = 2) }
+                                        } else {
+                                            OutlinedButton(onClick = { selectApiProvider(preset.id) }, enabled = !anyBusy,
+                                                modifier = Modifier.weight(1f)) { Text(preset.label, maxLines = 2) }
+                                        }
+                                    }
+                                    if (rowPresets.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                            val preset = DIRECT_PROVIDER_PRESETS.firstOrNull { it.id == apiProvider }
+                            AppTextField(apiKeyInput, { apiKeyInput = it.take(512) }, label = tr(lang, "API 키", "API key"),
+                                placeholder = tr(lang, "붙여넣기", "Paste here"), isPassword = true, enabled = !anyBusy)
+                            if (preset?.needsBaseUrl == true) {
+                                AppTextField(apiBaseUrlInput, { apiBaseUrlInput = it.take(300) }, label = tr(lang, "API 주소 (https)", "API base URL (https)"),
+                                    placeholder = "https://api.example.com/v1", enabled = !anyBusy)
+                            } else if (preset != null) {
+                                Text(preset.baseUrl, style = MaterialTheme.typography.bodySmall, color = p.textTertiary)
+                            }
+                            AppTextField(apiModelInput, { apiModelInput = it.take(160) }, label = tr(lang, "모델 ID", "Model ID"),
+                                placeholder = preset?.defaultModel?.ifBlank { "model-id" } ?: "model-id", enabled = !anyBusy)
+                            if (!preset?.note.isNullOrBlank()) {
+                                Text(preset!!.note, style = MaterialTheme.typography.bodySmall, color = p.textTertiary)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { saveDirectApi() }, enabled = !anyBusy && apiKeyInput.isNotBlank(),
+                                    modifier = Modifier.weight(1f)) { Text(tr(lang, "이 키로 시작", "Start with this key")) }
+                                OutlinedButton(onClick = { showApiSheet = false }, enabled = !anyBusy,
+                                    modifier = Modifier.weight(1f)) { Text(tr(lang, "닫기", "Close")) }
+                            }
+                            Text(tr(lang, "키는 이 휴대폰에만 암호화 저장되며 선택한 업체로만 전송됩니다.",
+                                "The key is stored encrypted only on this phone and sent only to the selected provider."),
+                                style = MaterialTheme.typography.bodySmall, color = p.textTertiary)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { showPcConnect = !showPcConnect; showApiSheet = false },
+                        enabled = !anyBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(tr(lang, "내 PC 연결 (Wi-Fi 자동 · QR)", "Connect my PC (Wi-Fi auto · QR)")) }
+                    if (showPcConnect) {
+                        Spacer(Modifier.height(8.dp))
+                        if (discovered.isNotEmpty()) {
+                            Text(
+                                tr(lang, "같은 Wi-Fi의 PC", "PCs on this Wi-Fi"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = p.textSecondary
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            discovered.forEach { pc ->
+                                Button(
+                                    onClick = { startDiscoveredPairing(pc) },
+                                    enabled = !anyBusy,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(pc.name) }
+                                Spacer(Modifier.height(6.dp))
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        OutlinedButton(onClick = { openCamera() }, enabled = !anyBusy, modifier = Modifier.fillMaxWidth()) {
+                            Text(tr(lang, "QR 스캔", "Scan QR"))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { photo.launch("image/*") }, enabled = !anyBusy, modifier = Modifier.fillMaxWidth()) {
+                            Text(tr(lang, "사진에서 QR 읽기", "Read QR from photo"))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            tr(lang, "같은 Wi-Fi의 PC는 자동으로 찾습니다. 외부에서는 폰에 Tailscale 앱을 설치·로그인한 뒤 PC 화면의 QR 코드를 스캔하세요.",
+                                "PCs on the same Wi-Fi are found automatically. Away from home, install and sign in to Tailscale on this phone and scan the QR code on your PC."),
+                            style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
+                        )
+                    }
+                    if (onSkip != null) {
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(onClick = onSkip, enabled = !anyBusy, modifier = Modifier.fillMaxWidth()) {
+                            Text(tr(lang, "건너뛰기 · 앱 먼저 둘러보기", "Skip · explore the app first"))
+                        }
+                        Text(
+                            tr(lang, "나중에 설정에서 PC 연결이나 API 키를 설정할 수 있습니다.",
+                                "You can set up a PC connection or API key later in Settings."),
+                            style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
 

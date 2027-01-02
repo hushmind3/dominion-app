@@ -7,6 +7,8 @@
 DOMINION의 **출시·검증용 한 세트 저장소**다. PC 본체(`desktop/`, Rust + Tauri, v0.4.8)와 Android 앱(`client/`, Kotlin·Jetpack Compose)이 기본 제품이며, 같은 Wi‑Fi에서 자동 발견(mDNS/NSD)·QR로 직접 연결하고 PC↔PC·폰↔PC 대화·SOUL·기억·스킬·문서를 동기화한다. 집 밖 접속은 사용자가 본인 Tailscale을 선택적으로 사용한다.
 
 > **비용·가입 원칙**: 기본 앱은 클라우드 가입, LiveKit, 유료 음성 서버 없이 동작한다. 기본 음성 입력/읽기는 휴대폰·OS 기본 음성 기능을 쓴다. 루트의 `cloud-relay/`·`phone-bridge/`와 `optional/livekit-voice-agent/`는 **선택 사항**이며, 쓰는 사람이 본인 계정·키·비용으로 직접 배포한다. 저장소 소유자나 프로젝트가 대신 가입·호스팅·비용을 제공하지 않는다.
+>
+> **처음 모델 연결(선택)**: PC `Models → AI 연결` 상단에서 ① Google 계정으로 OpenRouter 무료 모델 시작(OAuth PKCE 승인 → 사용자 본인 OpenRouter 계정의 API 키가 이 PC에 자동 저장) 또는 ② Google AI Studio 무료 Gemini 키 발급을 고를 수 있다. 둘 다 선택 사항이며, 휴대폰을 QR·같은 Wi‑Fi로 연결해 PC 모델을 쓰는 경우에는 필요 없다.
 
 ## 실제 앱 화면 — Android 베타
 

@@ -44,14 +44,82 @@ object KeySync {
     private const val STORE = "dominion_key_sync"
     private const val CHECK_LABEL = "dominion-key-sync-v1"
     private const val AAD_PREFIX = "dominion-key-sync-v1:"
+    private const val RECOVERY_LABEL = "dominion-recovery-key-v1"
+    private const val CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
     private val KEY_RE = Regex("^[0-9a-f]{64}$")
 
     private fun store(context: Context) =
         EncryptedRecordStore(context.applicationContext, STORE, KeySyncState::class.java)
 
+    private fun bytesToHex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it) }
+
+    /** Decodes the 56-character Crockford Base32 recovery code (32-byte key +
+     *  3-byte SHA-256 checksum); ignores case, hyphens, spaces and maps
+     *  O→0, I/L→1 like other Crockford implementations. */
+    internal fun decodeRecoveryCode(input: String): ByteArray? {
+        val cleaned = buildString {
+            for (ch in input.uppercase()) {
+                when (ch) {
+                    '-', ' ', '\n', '\r', '\t' -> {}
+                    'O' -> append('0')
+                    'I', 'L' -> append('1')
+                    else -> append(ch)
+                }
+            }
+        }
+        if (cleaned.length != 56) return null
+        val bytes = ByteArray(35)
+        var buffer = 0
+        var bits = 0
+        var index = 0
+        for (ch in cleaned) {
+            val value = CROCKFORD.indexOf(ch)
+            if (value < 0) return null
+            buffer = (buffer shl 5) or value
+            bits += 5
+            if (bits >= 8) {
+                bits -= 8
+                bytes[index++] = ((buffer shr bits) and 0xFF).toByte()
+            }
+        }
+        if (index != 35) return null
+        val key = bytes.copyOfRange(0, 32)
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(RECOVERY_LABEL.toByteArray(Charsets.UTF_8))
+        digest.update(key)
+        val checksum = digest.digest()
+        for (i in 0 until 3) if (bytes[32 + i] != checksum[i]) return null
+        return key
+    }
+
+    /** Formats a 32-byte key as 14 groups of four Crockford Base32 symbols. */
+    internal fun formatRecoveryKey(key: ByteArray): String {
+        require(key.size == 32) { "invalid_key" }
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(RECOVERY_LABEL.toByteArray(Charsets.UTF_8))
+        digest.update(key)
+        val checksum = digest.digest()
+        val bytes = key + checksum.copyOfRange(0, 3)
+        val code = StringBuilder(56)
+        var buffer = 0
+        var bits = 0
+        for (byte in bytes) {
+            buffer = (buffer shl 8) or (byte.toInt() and 0xFF)
+            bits += 8
+            while (bits >= 5) {
+                bits -= 5
+                code.append(CROCKFORD[(buffer shr bits) and 31])
+            }
+        }
+        return code.chunked(4).joinToString("-")
+    }
+
+    /** Accepts the grouped Crockford recovery code or a legacy 64-char hex key. */
     internal fun normalizeKey(input: String): String? {
-        val clean = input.filterNot { it.isWhitespace() || it == '-' }.lowercase()
-        return clean.takeIf { KEY_RE.matches(it) }
+        val legacy = input.filterNot { it.isWhitespace() || it == '-' }.lowercase()
+        if (KEY_RE.matches(legacy)) return legacy
+        return decodeRecoveryCode(input)?.let(::bytesToHex)
     }
 
     private fun hexToBytes(hex: String): ByteArray? = runCatching {

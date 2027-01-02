@@ -37,9 +37,10 @@ internal interface EngineHttpTransport {
         maxBytes: Int
     ): EngineHttpResponse
 
-    /** Sends one request through the self-hosted relay envelope. */
+    /** Sends one end-to-end encrypted request through the self-hosted relay. */
     suspend fun executeRelay(
         relay: EngineRelayConfig,
+        token: String,
         method: String,
         path: String,
         headers: Map<String, String>,
@@ -120,6 +121,7 @@ internal class OkHttpEngineTransport : EngineHttpTransport {
 
     override suspend fun executeRelay(
         relay: EngineRelayConfig,
+        token: String,
         method: String,
         path: String,
         headers: Map<String, String>,
@@ -133,11 +135,18 @@ internal class OkHttpEngineTransport : EngineHttpTransport {
                 forwarded.addProperty(name, value)
             }
         }
-        val envelope = JsonObject().apply {
+        val reqId = java.util.UUID.randomUUID().toString()
+        val inner = JsonObject().apply {
+            addProperty("v", 1)
+            addProperty("ts", System.currentTimeMillis())
             addProperty("method", method)
             addProperty("path", path)
             add("headers", forwarded)
             addProperty("body", body ?: "")
+            addProperty("timeoutMs", readTimeoutMs)
+        }
+        val envelope = JsonObject().apply {
+            addProperty("ciphertext", RelayCrypto.sealRequest(token, reqId, inner.toString()))
             addProperty("timeoutMs", readTimeoutMs)
         }
         val builder = Request.Builder()
@@ -170,9 +179,18 @@ internal class OkHttpEngineTransport : EngineHttpTransport {
             if (response.code != 200) throw IOException("relay_http_${response.code}")
             val root = runCatching { JsonParser.parseString(output.toString("UTF-8")) }.getOrNull()
             val obj = root?.takeIf { it.isJsonObject }?.asJsonObject ?: throw IOException("relay_invalid_response")
-            val status = obj.get("status")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+            val outerStatus = obj.get("status")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
                 ?: throw IOException("relay_invalid_response")
-            val text = obj.get("body")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString ?: ""
+            if (outerStatus != 200) throw IOException("relay_rejected_$outerStatus")
+            val relayBody = obj.get("body")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                ?: throw IOException("relay_invalid_response")
+            val plain = RelayCrypto.openResponse(token, reqId, relayBody)
+                ?: throw IOException("relay_decrypt_failed")
+            val innerRoot = runCatching { JsonParser.parseString(plain) }.getOrNull()
+            val innerObj = innerRoot?.takeIf { it.isJsonObject }?.asJsonObject ?: throw IOException("relay_invalid_response")
+            val status = innerObj.get("status")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+                ?: throw IOException("relay_invalid_response")
+            val text = innerObj.get("body")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString ?: ""
             EngineHttpResponse(status, text)
         }
     }
@@ -201,7 +219,9 @@ class EnginePairingClient internal constructor(
         all.putAll(headers)
         val relay = relaySession?.takeIf { it.relayRoute }?.relay
         if (relay != null) {
-            return transport.executeRelay(relay, method, path, all, body, readTimeoutMs, maxBytes)
+            return transport.executeRelay(
+                relay, relaySession.token, method, path, all, body, readTimeoutMs, maxBytes
+            )
         }
         return transport.execute(method, origin + path, all, body, readTimeoutMs, maxBytes)
     }

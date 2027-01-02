@@ -72,12 +72,13 @@ class RelayClientTest {
             }
 
             override suspend fun executeRelay(
-                relay: EngineRelayConfig, method: String, path: String, headers: Map<String, String>,
-                body: String?, readTimeoutMs: Long, maxBytes: Int
+                relay: EngineRelayConfig, token: String, method: String, path: String,
+                headers: Map<String, String>, body: String?, readTimeoutMs: Long, maxBytes: Int
             ): EngineHttpResponse {
                 relayCalls += 1
                 seenPath = path
                 seenToken = headers["Authorization"].orEmpty()
+                assertEquals(this@RelayClientTest.token, token)
                 return when (path) {
                     "/v1/identity" -> EngineHttpResponse(
                         200,
@@ -116,5 +117,40 @@ class RelayClientTest {
         assertTrue(failed.isFailure)
         assertEquals(1, directCalls)
         assertEquals(4, relayCalls)
+    }
+
+    @Test
+    fun relayKeyDerivationMatchesPcVector() {
+        assertEquals(
+            "6df3e811c7386235fa020d3bd3c957ef76d0b6770d751ebfe60d912b2fd559b8",
+            RelayCrypto.relayKey(token).joinToString("") { "%02x".format(it) }
+        )
+    }
+
+    @Test
+    fun relayRequestIsEndToEndEncryptedAndResponseOpensOnlyWithSameTokenAndReqId() {
+        val reqId = "123e4567-e89b-12d3-a456-426614174000"
+        val inner = """{"v":1,"ts":1,"method":"GET","path":"/v1/identity","headers":{"Authorization":"Bearer $token"}}"""
+        val sealed = RelayCrypto.sealRequest(token, reqId, inner)
+        // Relay-visible JSON leaks neither path nor bearer token.
+        assertFalse(sealed.contains("/v1/identity"))
+        assertFalse(sealed.contains(token))
+        assertTrue(sealed.contains(reqId))
+        val json = com.google.gson.JsonParser.parseString(sealed).asJsonObject
+        val data = json.get("data").asString
+        val key = RelayCrypto.relayKey(token)
+        val opened = RelayCrypto.decrypt(key, "dominion-relay-v1:req:$reqId", data)
+        assertEquals(inner, String(opened!!, Charsets.UTF_8))
+        // Wrong request id (AAD) or wrong token fails authentication.
+        assertNull(RelayCrypto.decrypt(key, "dominion-relay-v1:req:other", data))
+        val otherKey = RelayCrypto.relayKey(token.dropLast(1) + "b")
+        assertNull(RelayCrypto.decrypt(otherKey, "dominion-relay-v1:req:$reqId", data))
+        // PC response sealed with the same derived key opens now; AAD prevents replay into another id.
+        val responseInner = """{"status":200,"body":"{\"ok\":true}"}"""
+        val responseData = RelayCrypto.encrypt(key, "dominion-relay-v1:resp:$reqId", responseInner.toByteArray())
+        val responseBody = """{"reqId":"$reqId","data":"$responseData"}"""
+        assertEquals(responseInner, RelayCrypto.openResponse(token, reqId, responseBody))
+        assertNull(RelayCrypto.openResponse(token, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", responseBody))
+        assertNull(RelayCrypto.openResponse(token.dropLast(1) + "b", reqId, responseBody))
     }
 }

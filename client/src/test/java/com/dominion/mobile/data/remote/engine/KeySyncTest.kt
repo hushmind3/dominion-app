@@ -22,6 +22,24 @@ class KeySyncTest {
     }
 
     @Test
+    fun recoveryCodeUsesCrockfordBase32WithChecksumAndCatchesTypos() {
+        val raw = ByteArray(32) { it.toByte() }
+        val grouped = "000G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFR-52TJ"
+        assertEquals(grouped, KeySync.formatRecoveryKey(raw))
+        // Grouped code, lowercase, no separators and ambiguous O/I/L all decode to the same key.
+        assertEquals(keyHex, KeySync.normalizeKey(grouped))
+        assertEquals(keyHex, KeySync.normalizeKey(grouped.replace("-", "").lowercase()))
+        assertEquals(keyHex, KeySync.normalizeKey(grouped.replace("-", " ")))
+        // A single changed character fails the checksum before any sync attempt.
+        val typo = grouped.dropLast(1) + "K"
+        assertNull(KeySync.normalizeKey(typo))
+        val shorter = grouped.dropLast(2)
+        assertNull(KeySync.normalizeKey(shorter))
+        // Legacy 64-char hex recovery keys still work for already-paired phones.
+        assertEquals(keyHex, KeySync.normalizeKey(keyHex.uppercase().chunked(8).joinToString("-")))
+    }
+
+    @Test
     fun checkMatchesPcComputation() {
         assertEquals(
             "d586daf0c36b6584d1a67b57236b4ab6d3395201f2215ded21e04dcdeb172ff3",

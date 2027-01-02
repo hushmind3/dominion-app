@@ -89,8 +89,8 @@ fun KeySyncScreen(onBack: () -> Unit) {
                 AppTextField(
                     value = keyInput,
                     onValueChange = { keyInput = it.take(96) },
-                    label = tr(lang, "복구 키 (64자리 16진수)", "Recovery key (64 hex characters)"),
-                    placeholder = tr(lang, "PC 설정의 복구 키를 붙여넣으세요", "Paste the recovery key from PC settings"),
+                    label = tr(lang, "복구 키 (56자리 그룹 코드)", "Recovery key (56-character grouped code)"),
+                    placeholder = tr(lang, "PC 설정의 복구 키를 붙여넣으세요 (예: 000G-40R4-…)", "Paste the recovery key from PC settings (e.g. 000G-40R4-…)"),
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = false,
                     maxLines = 3,
@@ -102,7 +102,7 @@ fun KeySyncScreen(onBack: () -> Unit) {
                     onClick = {
                         val normalized = cloud.enableKeySync(keyInput)
                         if (normalized == null) {
-                            message = tr(lang, "복구 키가 올바르지 않습니다. 64자리 16진수인지 확인하세요.", "That recovery key is not valid. Check the 64 hex characters.")
+                            message = tr(lang, "복구 키가 올바르지 않습니다. 56자리 그룹 코드의 오타(체크섬 불일치)를 확인하세요.", "That recovery key is not valid. Check the 56-character grouped code for a typo (checksum mismatch).")
                             return@Button
                         }
                         message = ""

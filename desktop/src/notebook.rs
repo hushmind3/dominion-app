@@ -243,7 +243,11 @@ fn select(book: &Value, query: &str, project: Option<&str>) -> Vec<(String, Stri
         }
         let core = CORE.contains(&path.as_str());
         let label = path.split('/').nth(1).unwrap_or(path).to_lowercase();
-        let score = if core {
+        let topic = matches!(path.as_str(), "MEMORY.md" | "GOALS.md")
+            && crate::addons::continuity::topic_offset(body, &query).is_some();
+        let score = if topic {
+            900
+        } else if core {
             1000
         } else if is_project {
             200
@@ -269,7 +273,11 @@ fn select(book: &Value, query: &str, project: Option<&str>) -> Vec<(String, Stri
         // newer, unrelated entries. Prefer the most recent matching line.
         let count = body.chars().count();
         let mut start = count.saturating_sub(limit);
-        if !core && start > 0 {
+        let named = matches!(path.as_str(), "MEMORY.md" | "GOALS.md")
+            .then(|| crate::addons::continuity::topic_offset(body, &query)).flatten();
+        if let Some(offset) = named {
+            start = start.min(offset);
+        } else if !core && start > 0 {
             let mut end = count;
             for line in body.rsplit('\n') {
                 let len = line.chars().count();

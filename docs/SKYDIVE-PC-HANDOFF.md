@@ -92,3 +92,4 @@
 - 지향점: 글로벌 기준, OpenClaw처럼 많이 내려받는 앱. 비서/페르소나·스킬을 공유·설치할 수 있는 개방형 구조로 확산.
 - 다음 구현 순서: ① PC 에이전트/페르소나 정의를 폰으로 동기화해 폰 비서 목록을 PC 비서 전체로 대체(프리셋 제거) ② 젤리/플랜/크레딧/티켓 등 유료·상품 UI·로직 제거 ③ 비서/스킬 공유·설치(OpenClaw식) 기반 마련.
 - 2027-01-02 진행(비서 체계 1/3): PC `/v1/pc/sync` 응답에 `agents`(활성 비서/페르소나: id·name·description·color·avatarUrl·aliases·role·model·persona) 추가 — branch1·desktop 반영·테스트 8/8. 폰이 이 목록으로 프리셋을 대체하는 클라이언트 작업, 젤리/유료 요소 제거(2), 비서/스킬 공유·설치(3)는 다음 작업.
+- 2027-01-02: 웹 i18n의 `agents.create`/`agents.new` 메뉴명을 "AI 비서 추가"(Add AI assistant)로 변경. **미완**: 폰이 PC `agents` 목록(persona·avatarUrl·color)을 받아 프리셋을 대체하고 PC 아바타 아이콘을 그대로 표시하는 클라이언트 구현, 젤리/유료 요소 제거(2), 공유·설치(3).

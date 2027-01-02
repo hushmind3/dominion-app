@@ -9,6 +9,7 @@ import com.dominion.mobile.data.remote.engine.EngineSession
 import com.dominion.mobile.data.remote.engine.EngineSessionStorage
 import com.dominion.mobile.data.remote.engine.EngineUiState
 import com.dominion.mobile.data.remote.engine.PairPayload
+import com.dominion.mobile.data.remote.engine.PcUnreachable
 import com.dominion.mobile.data.remote.engine.ProbeResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -425,6 +426,88 @@ class EnginePairingFlowTest {
                 ).validated()
             }.isFailure)
         }
+    }
+
+
+    @Test fun pairDiscoveredStoresTailscaleFallbackAndValidatesIt() = runBlocking {
+        val lanOrigin = "http://192.168.0.20:4317"
+        val tsOrigin = "https://house-pc.tailxxxx.ts.net"
+        val statuses = ArrayDeque(listOf(
+            EngineHttpResponse(200, """{"status":"approved","device_token":"$deviceToken"}""")
+        ))
+        val transport = FakeTransport { call ->
+            when (call.url) {
+                "$lanOrigin/api/pair/start" -> started()
+                "$lanOrigin/api/pair/status?request_id=$requestId" -> statuses.removeFirst()
+                "$lanOrigin/api/health" -> EngineHttpResponse(200, okHealth("집 PC"))
+                else -> error("unexpected ${call.url}")
+            }
+        }
+        val storage = MemoryStorage()
+        val repo = EngineConnectionRepository(storage, EnginePairingClient(transport), nowSeconds = { 1000L }, pollIntervalMs = 0L)
+        assertTrue(repo.pairDiscovered(lanOrigin, code, 1300L, "집 PC", "내 폰", tsOrigin))
+        assertEquals(tsOrigin, storage.session?.fallbackOrigin)
+        assertEquals(lanOrigin, storage.session?.origin)
+        assertEquals("lan", storage.session?.tier)
+        assertEquals(tsOrigin, storage.session?.alternate()?.origin)
+        assertEquals("tailscale", storage.session?.alternate()?.tier)
+
+        val before = transport.calls.size
+        assertFalse(repo.pairDiscovered(lanOrigin, code, 1300L, "집 PC", "내 폰", "http://192.168.0.21:4317"))
+        assertEquals("invalid_input", (repo.state.value as EngineUiState.Error).code)
+        assertEquals(before, transport.calls.size)
+    }
+
+    @Test fun completeAndProbeFailOverBetweenLanAndTailscaleOrigins() = runBlocking {
+        val lanOrigin = "http://192.168.0.20:4317"
+        val tsOrigin = "https://house-pc.tailxxxx.ts.net"
+        val session = EngineSession(lanOrigin, "집 PC", deviceToken, DEVICE_ID, "lan", 900, tsOrigin).validated()
+        val completion = """{"id":"chatcmpl-1","model":"mock/model-a","choices":[{"message":{"role":"assistant","content":"밖에서도 답변"}}]}"""
+        var lanCalls = 0
+        var tsCalls = 0
+        val transport = FakeTransport { call ->
+            when {
+                call.url.startsWith(lanOrigin) -> {
+                    lanCalls++
+                    throw PcUnreachable(IOException("unreachable"))
+                }
+                call.url == "$tsOrigin/v1/chat/completions" -> {
+                    tsCalls++
+                    assertEquals("Bearer $deviceToken", call.headers["Authorization"])
+                    EngineHttpResponse(200, completion)
+                }
+                else -> error("unexpected ${call.url}")
+            }
+        }
+        val storage = MemoryStorage(session)
+        val repo = EngineConnectionRepository(storage, EnginePairingClient(transport), nowSeconds = { 1000L })
+        val request = CloudCompletionRequest("dominion/free-auto", listOf(CloudChatMessage("user", "안녕")))
+        assertEquals("밖에서도 답변", repo.complete(request).verified("dominion/free-auto").content)
+        assertEquals(1, lanCalls)
+        assertEquals(1, tsCalls)
+        val active = storage.session!!
+        assertEquals(tsOrigin, active.origin)
+        assertEquals("tailscale", active.tier)
+        assertEquals(lanOrigin, active.fallbackOrigin)
+
+        // The next request uses the reachable Tailscale origin directly.
+        assertEquals("밖에서도 답변", repo.complete(request).verified("dominion/free-auto").content)
+        assertEquals(1, lanCalls)
+        assertEquals(2, tsCalls)
+
+        // Back home, probe falls back to LAN when Tailscale is unavailable.
+        val probeTransport = FakeTransport { call ->
+            when {
+                call.url.startsWith(tsOrigin) -> throw PcUnreachable(IOException("no tailscale"))
+                call.url == "$lanOrigin/api/health" -> EngineHttpResponse(200, okHealth("집 PC"))
+                else -> error("unexpected ${call.url}")
+            }
+        }
+        val backRepo = EngineConnectionRepository(storage, EnginePairingClient(probeTransport), nowSeconds = { 1000L })
+        assertEquals(ProbeResult.Connected, backRepo.probe())
+        assertEquals(lanOrigin, storage.session?.origin)
+        assertEquals("lan", storage.session?.tier)
+        assertEquals(tsOrigin, storage.session?.fallbackOrigin)
     }
 
 }

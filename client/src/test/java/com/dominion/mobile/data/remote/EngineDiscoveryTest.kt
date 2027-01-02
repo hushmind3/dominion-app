@@ -25,6 +25,11 @@ class EngineDiscoveryTest {
         assertEquals("http://192.168.0.20:4317", pc?.origin)
         assertEquals(code, pc?.code)
         assertEquals(1300L, pc?.exp)
+        // Optional Tailscale origin from TXT `url` is kept as a fallback.
+        val withFallback = attrs() + ("url" to "https://house-pc.tailxxxx.ts.net".toByteArray())
+        assertEquals("https://house-pc.tailxxxx.ts.net", parseDiscoveredService("192.168.0.20", 4317, withFallback, 1000)?.fallbackOrigin)
+        val badFallback = attrs() + ("url" to "http://house-pc.tailxxxx.ts.net".toByteArray())
+        assertNull(parseDiscoveredService("192.168.0.20", 4317, badFallback, 1000)?.fallbackOrigin)
         // TXT keys are case-insensitive and values may carry UTF-8 names.
         val upper = attrs().entries.associate { it.key.uppercase() to it.value }
         assertEquals("집 PC", parseDiscoveredService("10.0.0.8", 4317, upper, 1000)?.name)

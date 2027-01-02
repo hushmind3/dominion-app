@@ -284,7 +284,9 @@ data class EngineSession(
     val token: String,
     val deviceId: String,
     val tier: String,
-    val pairedAt: Long
+    val pairedAt: Long,
+    /** Optional second reachable origin (e.g. Tailscale ts.net for a LAN pair). */
+    val fallbackOrigin: String? = null
 ) {
     fun validated(): EngineSession {
         require(validDeviceToken(token)) { "invalid_token" }
@@ -293,7 +295,31 @@ data class EngineSession(
         require(UUID.fromString(deviceId).toString() == deviceId) { "invalid_device" }
         require(name.isNotEmpty() && name.length <= 40 && name.none { it.isISOControl() }) { "invalid_name" }
         require(pairedAt >= 0) { "invalid_session" }
+        val fallback = fallbackOrigin
+        if (fallback != null) {
+            require(fallback != origin) { "invalid_fallback" }
+            val tailscale = runCatching {
+                EngineUrlPolicy.normalizeForTier(fallback, "tailscale") == fallback
+            }.getOrDefault(false)
+            val lan = runCatching {
+                EngineUrlPolicy.normalizeForTier(fallback, "lan") == fallback
+            }.getOrDefault(false)
+            require(tailscale || lan) { "invalid_fallback" }
+        }
         return this
+    }
+
+    /** The session with primary/fallback swapped, validated for the other tier. */
+    fun alternate(): EngineSession? {
+        val fallback = fallbackOrigin ?: return null
+        val fallbackTier = when {
+            runCatching { EngineUrlPolicy.normalizeForTier(fallback, "tailscale") == fallback }.getOrDefault(false) -> "tailscale"
+            runCatching { EngineUrlPolicy.normalizeForTier(fallback, "lan") == fallback }.getOrDefault(false) -> "lan"
+            else -> return null
+        }
+        return runCatching {
+            copy(origin = fallback, tier = fallbackTier, fallbackOrigin = origin).validated()
+        }.getOrNull()
     }
 
     override fun toString(): String =

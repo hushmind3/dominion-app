@@ -135,7 +135,8 @@ class EngineConnectionRepository(
         code: String,
         exp: Long,
         name: String,
-        deviceName: String
+        deviceName: String,
+        fallbackOrigin: String? = null
     ): Boolean = lock.withLock {
         val device = sanitizeDeviceName(deviceName)
         if (device == null) {
@@ -154,7 +155,17 @@ class EngineConnectionRepository(
             _state.value = EngineUiState.Error("invalid_input", "invalid_input")
             return@withLock false
         }
-        performPairLocked(normalized, "lan", code, exp, pairName, device)
+        val fallback = if (fallbackOrigin == null) null else {
+            val valid = runCatching {
+                EngineUrlPolicy.normalizeForTier(fallbackOrigin, "tailscale") == fallbackOrigin
+            }.getOrDefault(false)
+            if (!valid || fallbackOrigin == normalized) {
+                _state.value = EngineUiState.Error("invalid_input", "invalid_input")
+                return@withLock false
+            }
+            fallbackOrigin
+        }
+        performPairLocked(normalized, "lan", code, exp, pairName, device, fallback)
     }
 
     private suspend fun performPairLocked(
@@ -163,7 +174,8 @@ class EngineConnectionRepository(
         code: String,
         exp: Long,
         displayName: String,
-        deviceName: String
+        deviceName: String,
+        fallbackOrigin: String? = null
     ): Boolean {
         if (exp <= nowSeconds()) {
             _state.value = EngineUiState.Error("code_expired", "code_expired")
@@ -220,7 +232,8 @@ class EngineConnectionRepository(
                 token = token,
                 deviceId = storage.deviceId(),
                 tier = tier,
-                pairedAt = nowSeconds()
+                pairedAt = nowSeconds(),
+                fallbackOrigin = fallbackOrigin
             ).validated()
             storage.save(session)
             _state.value = connected(session)
@@ -240,9 +253,39 @@ class EngineConnectionRepository(
         }
     }
 
+    /** Remember which of the session's two origins is currently reachable. */
+    private fun persistActive(session: EngineSession) {
+        runCatching { storage.save(session) }
+        _state.value = connected(session)
+    }
+
+    /**
+     * Try the stored origin first; on a network failure (never on an HTTP
+     * error) retry the alternate origin (LAN ↔ Tailscale ts.net). A working
+     * alternate becomes the new primary for subsequent calls.
+     */
+    private suspend fun <T> withFailover(
+        session: EngineSession,
+        block: suspend (EngineSession) -> T
+    ): T {
+        return try {
+            block(session)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: EngineRequestException) {
+            throw error
+        } catch (error: IOException) {
+            val alternate = session.alternate() ?: throw error
+            val result = block(alternate)
+            persistActive(alternate)
+            result
+        }
+    }
+
     /**
      * 60s session probe. 401 revoked/unauthorized clears the stored session;
-     * network errors keep the offline session intact.
+     * network errors keep the offline session intact, while the alternate
+     * origin (e.g. Tailscale) is tried automatically outside the home Wi-Fi.
      */
     suspend fun probe(): ProbeResult = lock.withLock {
         val session = runCatching { storage.load() }.getOrNull()
@@ -251,12 +294,26 @@ class EngineConnectionRepository(
             return@withLock ProbeResult.Unpaired
         }
         try {
-            val health = client.health(
-                session.origin,
-                session.token,
-                lanEnabled = session.tier == "lan",
-                allowCustomHttps = session.tier == "https"
-            )
+            val health = try {
+                client.health(
+                    session.origin,
+                    session.token,
+                    lanEnabled = session.tier == "lan",
+                    allowCustomHttps = session.tier == "https"
+                )
+            } catch (error: EngineRequestException) {
+                throw error
+            } catch (error: IOException) {
+                val alternate = session.alternate() ?: throw error
+                val reachable = client.health(
+                    alternate.origin,
+                    alternate.token,
+                    lanEnabled = alternate.tier == "lan",
+                    allowCustomHttps = alternate.tier == "https"
+                )
+                persistActive(alternate)
+                reachable
+            }
             if (!health.authenticated) throw EngineRequestException(401, "unauthorized")
             if (_state.value !is EngineUiState.Connected) _state.value = connected(session)
             ProbeResult.Connected
@@ -282,7 +339,7 @@ class EngineConnectionRepository(
     suspend fun identityDocs(): EngineIdentityDocs? {
         val session = current() ?: return null
         return try {
-            client.identityDocs(session)
+            withFailover(session) { client.identityDocs(it) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -297,7 +354,7 @@ class EngineConnectionRepository(
     suspend fun conversations(): List<EngineConversation>? {
         val session = current() ?: return null
         return try {
-            client.conversations(session)
+            withFailover(session) { client.conversations(it) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -310,7 +367,7 @@ class EngineConnectionRepository(
         val session = current() ?: return null
         if (!UUID_REGEX.matches(sessionId)) return null
         return try {
-            client.conversationMessages(session, sessionId)
+            withFailover(session) { client.conversationMessages(it, sessionId) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -327,7 +384,7 @@ class EngineConnectionRepository(
         val session = current() ?: throw EngineRequestException(401, "unauthorized")
         if (expected != null) check(session.token == expected.token && session.origin == expected.origin)
         return try {
-            client.complete(session, request)
+            withFailover(session) { client.complete(it, request) }
         } catch (error: EngineRequestException) {
             if (error.status == 401) {
                 lock.withLock {
@@ -344,7 +401,7 @@ class EngineConnectionRepository(
         val session = runCatching { storage.load() }.getOrNull()
         if (session != null) {
             try {
-                client.revoke(session)
+                withFailover(session) { client.revoke(it) }
             } catch (cancelled: CancellationException) {
                 storage.clear()
                 _state.value = EngineUiState.Unpaired

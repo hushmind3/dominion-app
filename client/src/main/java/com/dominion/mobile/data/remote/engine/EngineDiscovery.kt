@@ -12,7 +12,9 @@ data class DiscoveredPc(
     val name: String,
     val origin: String,
     val code: String,
-    val exp: Long
+    val exp: Long,
+    /** Optional Tailscale Serve origin advertised for use outside the home Wi-Fi. */
+    val fallbackOrigin: String? = null
 ) {
     override fun toString(): String =
         "DiscoveredPc(name=$name, origin=$origin, code=[redacted], exp=$exp)"
@@ -42,7 +44,11 @@ internal fun parseDiscoveredService(
     val origin = "http://${hostAddress.lowercase()}:$port"
     val normalized = runCatching { EngineUrlPolicy.normalize(origin, lanEnabled = true) }.getOrNull()
     if (normalized != origin) return null
-    return DiscoveredPc(name, origin, code, exp)
+    val fallback = attrs["url"]?.takeIf { it.isNotEmpty() }?.let { raw ->
+        runCatching { EngineUrlPolicy.normalize(raw) }.getOrNull()
+            ?.takeIf { it == raw && it != origin }
+    }
+    return DiscoveredPc(name, origin, code, exp, fallback)
 }
 
 /**

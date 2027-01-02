@@ -245,7 +245,7 @@ fun EngineConnectScreen(
         pairingJob = scope.launch {
             busy = true
             try {
-                val ok = repo.pairDiscovered(pc.origin, pc.code, pc.exp, pc.name, deviceName)
+                val ok = repo.pairDiscovered(pc.origin, pc.code, pc.exp, pc.name, deviceName, pc.fallbackOrigin)
                 if (ok) reloadAccount(true)
                 else message = engineErrorText(lang, (repo.state.value as? EngineUiState.Error)?.code.orEmpty())
             } catch (cancelled: CancellationException) {

@@ -79,3 +79,8 @@
 - 설계 Phase 0: 모델 로더 draft 단독 선택 차단(현재 desktop 모델 로더에 draft 개념 없음), PC 전용(localOnly) 요청의 외부 제공자 재중계 차단(`resolve_route`가 `dominion/free-auto`에서 외부 provider 선택 가능).
 - 설계 `shared/turn-policy` 공통 판단 코어(PC/JNI/WASM), 엔진 어댑터/호환성 목록·서명 업데이트, `/v2/changes` 변경 로그 동기화.
 - MCP 저장→발견→승인→호출·사이트 로그인 금고→승인→입력의 가짜 자격증명 E2E, 그룹 자동 학습·9인 실제 대화, 토큰·캐시 적중률 실측.
+
+## 2027-01-02 패러다임 전환 — 이 문서의 지위
+- 이 문서와 `skydive/astra-pc-fix` 브랜치는 **구 패러다임(스카이다이브/Astra PC 이식) 기록**이다. 더 이상 이 브랜치를 기준으로 작업하거나 체리픽하지 않는다.
+- 현행 기준은 `main` + `origin/design/portable-harness-v2`의 `docs/PORTABLE-HARNESS-V2.md`이며, 제품 구조는 **비서(에이전트=페르소나) 중심**이다: 비서별 사이드 대화는 지속 세션 1개, 그룹방은 초대 방식, 연동은 채팅이 아니라 비서(페르소나·모델·스킬·세션) 단위.
+- 이후 구현·커밋은 `dominion-app`은 `main`에, `dominion-branch1`은 `origin/branch1`에 직접 한다. 이 문서의 앞선 체크포인트·미완 목록은 역사 기록으로만 보존한다.

@@ -353,6 +353,65 @@ class EnginePairingClient internal constructor(
         return EngineSyncResult(nextCursor, nextLamport, hasMore, docs, remoteOps)
     }
 
+    /** Bidirectional structured memory sync: push local edits/deletes, pull merged live items. */
+    suspend fun syncMemories(
+        session: EngineSession,
+        lamport: Long,
+        items: List<EngineMemoryPush>
+    ): EngineMemorySyncResult {
+        require(EngineSession.validToken(session.token)) { "invalid_token" }
+        val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
+        require(base == session.origin) { "invalid_origin" }
+        val payload = JsonObject().apply {
+            addProperty("lamport", lamport)
+            add("items", JsonArray().apply {
+                items.take(300).forEach { op ->
+                    add(JsonObject().apply {
+                        addProperty("id", op.id)
+                        addProperty("text", op.text)
+                        addProperty("characterId", op.characterId)
+                        addProperty("lamport", op.lamport)
+                        addProperty("opId", op.opId)
+                        addProperty("updatedAt", op.updatedAt)
+                        addProperty("deleted", op.deleted)
+                    })
+                }
+            })
+        }
+        val response = send(
+            "POST", base, "/v1/pc/memories/sync", token = session.token,
+            body = payload.toString(), maxBytes = 2 * 1024 * 1024, readTimeoutMs = 30_000L
+        )
+        if (response.code == 401) {
+            val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
+            throw EngineRequestException(401, code)
+        }
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        val root = parseObject(response.body)
+        val nextLamport = root.long("lamport") ?: 0L
+        val remoteItems = ArrayList<EngineMemoryItem>()
+        root.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { element ->
+            val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val id = obj.string("id") ?: return@forEach
+            val text = obj.string("text") ?: return@forEach
+            remoteItems.add(
+                EngineMemoryItem(
+                    id = id,
+                    text = text,
+                    characterId = obj.string("characterId") ?: "",
+                    lamport = obj.long("lamport") ?: 0L,
+                    source = obj.string("source") ?: "",
+                    updatedAt = obj.string("updatedAt") ?: ""
+                )
+            )
+        }
+        val deleted = HashSet<String>()
+        root.get("deletedIds")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { element ->
+            if (element.isJsonPrimitive && element.asJsonPrimitive.isString) deleted.add(element.asString)
+        }
+        return EngineMemorySyncResult(nextLamport, remoteItems, deleted)
+    }
+
     /** Compatibility wrapper for callers that only need the PC SOUL. */
     suspend fun identitySoul(session: EngineSession): String = identityDocs(session).soul
 

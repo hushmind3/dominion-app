@@ -257,6 +257,16 @@ class CloudAccountRepository(
 
     private var identitySyncCheckedAt = 0L
 
+    /** Bidirectional structured-memory sync with the paired PC (null when offline). */
+    suspend fun syncMemoriesFromEngine(
+        memories: List<com.dominion.mobile.data.model.MemoryItem>,
+        ownerCharacterId: String,
+        knownCharacterIds: Set<String>
+    ): List<com.dominion.mobile.data.model.MemoryItem>? =
+        com.dominion.mobile.data.remote.engine.MemoriesSync.sync(
+            appContext, engineConnection, memories, ownerCharacterId, knownCharacterIds
+        )
+
     /** Automatic bidirectional PC <-> phone identity/documents sync. */
     suspend fun syncIdentityFromEngine(force: Boolean = false) {
         val now = android.os.SystemClock.elapsedRealtime()

@@ -359,6 +359,18 @@ class EngineConnectionRepository(
         }
     }
 
+    /** Best-effort structured memory sync; null keeps local memories and baseline. */
+    suspend fun syncMemories(lamport: Long, items: List<EngineMemoryPush>): EngineMemorySyncResult? {
+        val session = current() ?: return null
+        return try {
+            withFailover(session) { client.syncMemories(it, lamport, items) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Compatibility wrapper for callers that only need SOUL. */
     suspend fun identitySoul(): String? = identityDocs()?.soul?.takeIf { it.isNotBlank() }
 

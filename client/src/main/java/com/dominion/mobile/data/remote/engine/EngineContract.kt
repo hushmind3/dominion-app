@@ -38,6 +38,34 @@ data class EngineSyncResult(
     val ops: List<EngineSyncOp>
 )
 
+/** One structured phone memory pushed to the PC memory ledger. */
+data class EngineMemoryPush(
+    val id: String,
+    val text: String,
+    val characterId: String,
+    val lamport: Long,
+    val opId: String,
+    val updatedAt: String,
+    val deleted: Boolean
+)
+
+/** One live merged memory item returned by the PC ledger. */
+data class EngineMemoryItem(
+    val id: String,
+    val text: String,
+    val characterId: String,
+    val lamport: Long,
+    val source: String,
+    val updatedAt: String
+)
+
+/** Result of one phone <-> PC structured memory sync round. */
+data class EngineMemorySyncResult(
+    val lamport: Long,
+    val items: List<EngineMemoryItem>,
+    val deletedIds: Set<String>
+)
+
 /** One PC chat session that the paired phone can list and continue. */
 data class EngineConversation(val id: String, val title: String, val updatedAt: Long)
 /** One transcript message of a PC chat session. */

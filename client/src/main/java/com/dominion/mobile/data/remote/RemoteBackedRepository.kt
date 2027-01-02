@@ -1131,11 +1131,30 @@ class RemoteBackedRepository(
         require(state.value.character(item.characterId)!=null)
         update{current->current.copy(memories=current.memories.map{if(it.id==id)it.copy(serverBacked=false,retrievalEligible=true)else it})}
         store.saveStateNow(state.value)
+        runCatching { syncMemoriesLocked() }
         return@withLock
     }
 
     override suspend fun deleteMemory(id: String) = memoryLock.withLock {
         update { current -> current.copy(memories = current.memories.filterNot { it.id == id }) }
+        store.saveStateNow(state.value)
+        runCatching { syncMemoriesLocked() }
+        return@withLock
+    }
+
+    /** Best-effort bidirectional structured-memory sync; caller holds memoryLock. */
+    private suspend fun syncMemoriesLocked() {
+        val cloud = mobileCloud ?: return
+        val snapshot = state.value
+        val owner = snapshot.myCharacter()?.id ?: snapshot.characters.firstOrNull()?.id ?: return
+        val known = snapshot.characters.map { it.id }.toSet()
+        val merged = cloud.syncMemoriesFromEngine(snapshot.memories, owner, known) ?: return
+        val snapshotIds = snapshot.memories.map { it.id }.toSet()
+        update { current ->
+            // Preserve memories added while the sync request was in flight.
+            val additions = current.memories.filter { it.id !in snapshotIds }
+            current.copy(memories = (additions + merged).distinctBy { it.id })
+        }
         store.saveStateNow(state.value)
     }
 
@@ -1643,6 +1662,9 @@ class RemoteBackedRepository(
             // Same PC identity/documents (SOUL/USER/MEMORY/skills/docs) and the
             // PC's own chat sessions follow the user onto the phone.
             try { mobileCloud?.syncIdentityFromEngine() }
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){}
+            try { memoryLock.withLock { syncMemoriesLocked() } }
             catch(cancelled:CancellationException){throw cancelled}
             catch(_:Exception){}
             try { syncPcConversations() }

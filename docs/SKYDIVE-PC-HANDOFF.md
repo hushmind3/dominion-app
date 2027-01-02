@@ -34,3 +34,23 @@
 - **사이트 로그인 UI 반영**: `SiteLoginsPanel.tsx` 안내문·목록 배지·TOTP 입력 라벨에 "자동 입력 중지(보호 검증 전)" 표시, TOTP 비밀키는 금고에 암호화 저장됨을 명시.
 - **검증**: `browser::tests` **14/14 통과**, `site_logins` 테스트 2/2, MCP 테스트 18/18, desktop web typecheck/build + frontend-fast 42 통과. (실계정 로그인·메일 발송은 하지 않음 — 승인 필요한 범위)
 - **남은 미완**: MCP 저장→발견→승인→호출과 사이트 로그인 금고→승인→입력의 실제 E2E(가짜 자격증명/격리 환경), 그룹 자동 학습·9인 대화, PC↔모바일 동기화는 이번 세션에서 문서·기억·API키·릴레이 실기기 검증 완료(별도 HANDOFF.md 및 desktop/docs/HANDOFF.md 기록).
+
+## 2027-01-02 사용자 정정 — 연동 범위·에이전트·세션·그룹방과 다음 계획
+- **기준 설계**: `origin/design/portable-harness-v2`의 `docs/PORTABLE-HARNESS-V2.md`(+ `portable-harness-v2.cases.json`)를 확인했다. 우선순위는 설계의 Phase 0(PC가 제대로 굴러간 뒤 모바일 연동 확장): 모델 로더 draft 단독 선택 차단, PC 전용(localOnly) 요청의 외부 제공자 재중계 차단, 기존 대화·그룹·로그인·음성·도구 승인 회귀 시험.
+- **사용자 정정 사항**
+  1. 연동은 채팅만이 아니라 **에이전트(비서) 단위**로: 페르소나(SOUL/지침), 모델·스킬 설정, 사이드 대화 세션까지 PC↔폰이 같은 것으로 이어져야 한다.
+  2. 기존 9개 에이전트(`desktop/personas`: ainz, albedo, aura, cocytus, demiurge, mare, pandora-actor, sebas, shalltear)는 별도 "에이전트 모드"가 아니라 **각자 페르소나를 가진 비서로 대체**한다.
+  3. 대화 세션은 메인 1개가 아니라 **비서별 사이드 대화 세션** 구조. 사이드에서 대화할 때마다 새 세션을 추가하지 말고 **그 비서와의 기존 스레드를 계속 이어간다**(메시지/작업마다 세션 추가 금지).
+  4. **그룹방은 카톡 단톡방처럼 초대해서 구성**한다.
+- **현재 코드와의 차이(확인함)**
+  - `desktop/src/addons/integrations/tool_delegation.rs`: 위임마다 `session_id = uuid::Uuid::new_v4()`로 새 세션 생성.
+  - `desktop/src/addons/operations/team_orchestrator.rs`: 팀 워커마다 `team:...:session:{i}` 새 세션 생성.
+  - `desktop/web/src/components/TeamWorkflowPanel.tsx`: "사이드 채팅" 링크가 `job.input.sessionId`(그 작업 전용 새 세션)를 엶.
+  - 모바일: `AssistantCatalog` 프리셋 5개(몽글·모모·루나·테오·하루)만 있고 PC의 9개 에이전트/페르소나/스킬/사이드 세션은 동기화되지 않음.
+  - 이번 세션의 PC↔폰 연동은 문서 5종(SOUL/USER/MEMORY/SKILLS/DOCS)·구조화 기억·API키(양방향 암호화)·E2E 릴레이까지이며 에이전트/페르소나/사이드 세션은 미포함.
+- **다음 작업 계획(순서)**
+  1. **사이드 대화 지속 세션**: 위임/팀 작업의 사이드 세션을 `(상위 대화, 비서)` 단위의 안정 세션으로 재사용하고 `TeamWorkflowPanel` 링크가 그 세션을 열도록 변경. 작업별 새 세션 생성 금지(작업 메타·워크트리는 작업 단위 유지). `side_chat`/위임/팀 회귀 시험.
+  2. **에이전트=비서 모델**: 9개 에이전트를 페르소나 가진 비서로 대체하고, 이름·페르소나(SOUL)·모델 설정·스킬·사이드 세션을 동기화 계약에 포함해 폰 캐릭터/비서로 매핑(프리셋 대체).
+  3. **그룹방 초대 모델**: 방 생성 후 비서/사람을 초대하는 카톡 단톡방 방식으로 정리.
+  4. **설계 Phase 0 선행**: 모델 로더 draft 단독 선택 차단 + PC 전용 요청 외부 제공자 차단(`resolve_route` localOnly)과 회귀 시험.
+- **이미 완료·커밋**: `fill_secret` 계약/TOTP 안내(`0836c42`, main `56cc59500`), 폰→PC API 키 업로드·문서 27개 이관(app main `0531041a3`·`56cc59500`), PC↔폰 identity 5종·구조화 기억·API키 양방향·E2E 릴레이 실기기 검증(branch1 `591de89ec`).

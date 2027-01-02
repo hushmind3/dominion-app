@@ -98,6 +98,9 @@ data class EngineKeyItem(
     val updatedAt: String
 )
 
+/** One phone-uploaded encrypted key item pushed to the PC key ledger. */
+data class EngineKeyPush(val id: String, val ciphertext: String)
+
 /** Result of one phone <- PC encrypted key sync pull. */
 data class EngineKeySyncResult(
     val enabled: Boolean,

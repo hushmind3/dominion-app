@@ -40,6 +40,18 @@ class KeySyncTest {
     }
 
     @Test
+    fun phoneUploadedKeyItemMatchesPcEncryptionFormat() {
+        val raw = ByteArray(32) { it.toByte() }
+        val vector = "AAECAwQFBgcICQoL8tl+IhMmiWLH8VCF8XlrEYAUkN1zE9/Wl7UD5xuhy1nOug60lHHAuhsQFLkW8dpREqaTVpVczOthgvYo8T/3+B4K07zLd0OE63k92XYdtd6s72UeTQefWms70jT6EnLaI78F3JCpU9neKICak6OH4stDdFn5NAudNk8O/QpUkjLEFbeQmAHsWHwlSEIOQVZ1YCBj8uW6PPODmlLgGlk="
+        // Ciphertext produced by the same nonce||ct + AAD scheme as the PC's decrypt().
+        val plain = KeySync.decrypt(raw, "phone:test", vector)
+        assertEquals(true, plain!!.contains("\"apiKey\":\"sk-test-12345678\""))
+        val sealed = KeySync.encryptItem(raw, "phone:test", plain.toByteArray(Charsets.UTF_8))!!
+        assertEquals(plain, KeySync.decrypt(raw, "phone:test", sealed))
+        assertNull(KeySync.decrypt(raw, "phone:other", sealed))
+    }
+
+    @Test
     fun checkMatchesPcComputation() {
         assertEquals(
             "d586daf0c36b6584d1a67b57236b4ab6d3395201f2215ded21e04dcdeb172ff3",

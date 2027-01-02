@@ -458,3 +458,34 @@ DuckDuckGo가 캡차/이상 트래픽으로 막으면 10분 동안 그 두 경�
 ## 기기 모델 컨텍스트 공유와 자동 압축 실패 시 계속 (2026-12-30)
 
 다른 기기로 공유하는 로컬 모델은 이제 실제로 적용 중인 컨텍스트 한도(사용자 직접 설정 → 선언된 기능 → 실행기 요청·관측 순)를 함께 등록합니다. 값이 바뀌면 모델 목록이 같아도 다시 등록합니다. 받은 기기는 기기 목록에 실린 컨텍스트 값을 해당 `device/…` 제공자의 관측 한도로 반영하되, 사용자가 직접 넣은 한도가 항상 우선합니다. 클라우드 모델 목록이 `context` 계열 값을 주면 모델 등록 시 한도로 함께 저장합니다. 한편 자동 대화 압축이 빈 요약·시간 초과·재시도 대기 등으로 실패해도 사용자 요청을 버리지 않고, 원문을 보존한 채 이번 턴을 이어갑니다. 건너뛴 이유는 실행 기록의 `contextCompactionError`에 남고 화면에는 정리 상태 안내가 표시됩니다. 회귀 검사는 `shared_models_report_the_context_this_machine_actually_honors`, `registration_is_resent_when_a_shared_model_context_changes`, `device_context_updates_observed_capability_without_overriding_the_owner`, `relay_model_context_fields_are_read_as_published_limits`, `failed_auto_compaction_keeps_the_owners_turn_alive_without_losing_originals`에 있습니다.
+
+## 사이트 로그인 금고·안전 입력·이메일 IMAP/SMTP (2026-12-30)
+
+- **사이트 로그인 금고**: `/api/settings/site-logins`에서 사이트(호스트 정규화)·아이디·비밀번호·선택 TOTP 비밀키를 관리합니다. 비밀번호와 TOTP 비밀키는 기존 Vault(ChaCha20-Poly1305, OS 키체인 키)에 봉인 저장하고 목록·저장 응답·감사 기록에는 존재 여부만 노출합니다.
+- **`fill_secret` 도구**: 입력은 `site`, `field`(password|totp), `selector`뿐입니다. 브라우저의 실제 페이지 URL을 먼저 확인해 저장된 사이트 호스트와 다르면 복호화 전에 거부하고, 같을 때만 복호화한 값(TOTP는 현재 6자리)을 페이지 입력창에 직접 채웁니다. 도구 결과·로그·모델 문맥에는 비밀 값을 넣지 않으며 제출 버튼은 별도 동작입니다. `fill_secret`은 승인 경계가 있고 격리 위임에서는 실행할 수 없습니다.
+- **이메일 IMAP/SMTP**: `/api/settings/email-accounts`에서 Gmail·네이버·Outlook 계정을 연결하고 앱 비밀번호는 Vault에 암호화 저장합니다. `/test`는 IMAP 로그인·INBOX 선택과 SMTP EHLO/인증까지 실제로 확인하고 실패 사유를 쉬운 한국어로 돌려줍니다. 도구는 `mail_search`·`mail_read`(읽기 전용), `mail_draft`(로컬 초안 저장), `mail_send`(실제 발송, 항상 주인 확인을 거치는 Payment 위험 등급)입니다.
+- **설정 화면**: 설정 > 일반 설정에 사이트 로그인 금고와 이메일 연결 패널을 추가했습니다. 비밀번호 입력은 마스킹되며 저장 후에는 다시 표시하지 않습니다.
+- **회귀 검사**: `fill_secret_host_mismatch_is_blocked_before_decryption`, `public_views_and_records_never_contain_plaintext_secrets`, `vault_reopen_decrypts_saved_login_after_restart`, `totp_matches_rfc6238_vector`, `account_api_never_exposes_the_app_password`, `draft_is_created_locally_and_send_requires_recipient_validation`, `composed_mail_encodes_unicode_subject_and_stuffs_dots`, `mime_reader_decodes_multipart_encoded_words_and_charsets`, `personal_secret_and_mail_tools_enforce_confirmation_boundaries`, `site_login_and_email_settings_never_return_plaintext_secrets`.
+
+## 대화 맥락 기반 도구 노출과 깨진 도구 호출 재시도 (2026-12-30)
+
+짧은 후속 요청("수정했다는데 해봐")에서도 앞선 주인 메시지의 주제를 함께 보고 도구를 고릅니다. 최근 주인 메시지 3개를 최대 500자씩 도구 선택에만 사용하고 모델 문맥에는 넣지 않습니다. 메일·이메일·IMAP/SMTP·초안 표현은 `mail_search`·`mail_read`·`mail_draft`·`mail_send`를, 사이트 로그인·비밀번호·금고·TOTP 표현은 `browser_control`·`fill_secret`을 우선 노출합니다. 모델이 깨진 텍스트 도구 호출만 반환해 답변이 비면 빈 말풍선으로 끝내지 않고 한 번 교정 회차를 보내며, 그래도 비면 명시적 오류로 알립니다. 회귀 검사는 `mail_question_and_short_follow_up_keep_personal_tools_advertised`, `malformed_text_tool_call_gets_one_retry_instead_of_a_blank_answer`, `mail_and_site_vault_queries_advertise_their_personal_tools`에 있습니다.
+
+## 개인 비서 계층: 캘린더·예약 작업·단일 실행 파일 배포 (2026-12-30)
+
+- **개인 비서 연결 팝업**: 연결 페이지의 `개인 비서 연결` 버튼이 팝업을 열고 요약·이메일(IMAP/SMTP)·사이트 로그인 금고·캘린더·예약 작업 탭을 제공합니다. 설정 화면에도 같은 패널이 있습니다.
+- **캘린더**: 로컬 일정 CRUD와 비공개 iCal(.ics) 구독을 지원합니다. 구독 주소는 Vault에 암호화 저장하며 화면·API에 다시 노출하지 않습니다. `/api/assistant/events`, `/api/assistant/feeds`, `/api/assistant/feeds/:id/sync`가 실제 SQLite 레코드에 반영합니다.
+- **예약 작업**: `/api/assistant/automations`가 once/daily/weekdays 일정을 저장하고, 엔진 스케줄러가 20초마다 due 항목을 원자적으로 선점해 기존 durable job 큐에 `prompt` 작업으로 넣습니다. 같은 예약 시각은 결정적 job ID로 한 번만 실행됩니다. 도구는 `assistant_status`, `calendar_list/add/remove`, `reminder_create/list/cancel`이며 메일 도구처럼 최근 주제를 따라 노출됩니다.
+- **4317 단일 실행 파일**: `build.rs`가 빌드 시 `web/dist`를 바이너리에 포함하고, `web/dist`가 없는 배포 환경에서는 `dominion` 실행 파일 하나가 API 서버와 웹 클라이언트를 함께 제공합니다(SPA 경로는 index.html로 폴백). 릴리스 워크플로는 기존 데스크톱 설치 파일과 함께 `DOMINION_<버전>_server_aarch64.zip`·`_server_x64.zip`(웹 UI 내장 단일 실행 파일)을 게시합니다. Android 모바일 동반 앱(A-4)은 별도 Android 파이프라인에서 빌드·배포합니다.
+
+## 자연어 로그인 창 인계 (`browser_login`, 2026-12-30)
+
+로그인·회원가입·본인 인증이 필요한 사이트에서 모델은 `browser_login(url, reason?)` 도구를 사용합니다. 도구는 관리형 영구 프로필을 **보이는 Chrome 창**으로 열어 해당 주소를 띄우고, 웹 UI에 로그인 안내 팝업(`/api/browser/login`)을 표시한 채 사용자가 완료 또는 취소를 누를 때까지 기다립니다. 완료되면 같은 로그인 세션(쿠키 유지) 그대로 같은 턴에서 `browser_control` 작업을 이어가고, 취소·시간 초과는 명시적 오류로 돌려줍니다. 비밀번호·인증 코드는 열린 브라우저 창에서만 입력되며 모델·도구 결과·로그에 전달되지 않습니다. 결제·최종 제출은 기존 승인 경계를 그대로 거칩니다. 회귀 검사는 `login_handoff_validates_urls_and_resolves_exactly_once`, `mail_and_site_vault_queries_advertise_their_personal_tools`, `site_login_and_email_settings_never_return_plaintext_secrets`에 있습니다.
+
+## 오래 걸리는 비서 작업의 지속 실행 (2026-12-30)
+
+로그인·회원가입·메일·일정·예약·주문·브라우저·양식 같은 실제 비서 작업에는 기본 8회차 대신 16회차, 새 작업 토큰 허용량 96,000, 최대 실행 시간 20분을 적용합니다. 일반 파일·코드 작업은 기존 8회차·10분을 유지합니다. 로그인 인계 완료 후에는 “이제 무엇을 할까요?”라고 되묻지 않고 원래 요청의 남은 단계를 같은 턴에서 계속 수행하도록 시스템 지침과 `browser_login` 결과 문구를 강화했습니다. 회귀 검사는 `personal_assistant_tasks_get_persistent_rounds`와 기존 8/12회차 E2E 계약으로 확인합니다.
+
+## 이메일 연결 팝업 핸드오프 (2027-01-01)
+
+사용자가 "이메일 연결해봐"처럼 계정 연동을 요청하면 모델이 `email_connect` 도구를 호출합니다. 서버는 SSE `email_connect` 이벤트와 `/api/settings/email-accounts/connect` 대기 상태를 만들고, 웹 UI는 기존 `EmailAccountsPanel`을 담은 연결 팝업을 띄웁니다. 사용자가 Gmail·네이버·Outlook 계정과 앱 비밀번호를 직접 입력·테스트·저장한 뒤 "완료, 계속 진행"을 누르면 같은 턴이 이어지고, 도구 결과에는 비밀번호 없이 공개 계정 정보만 돌아갑니다. 취소·시간 초과는 도구 오류로 처리하며, 회귀 검사는 `email_connect_tool_opens_owner_popup_and_continues_after_completion` E2E와 `connections-ui.test.mjs` 계약입니다.

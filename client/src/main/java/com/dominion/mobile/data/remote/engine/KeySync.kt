@@ -5,7 +5,9 @@ import java.util.Base64
 import com.dominion.mobile.data.local.EncryptedRecordStore
 import com.dominion.mobile.data.remote.DIRECT_PROVIDER_PRESETS
 import com.dominion.mobile.data.remote.DirectAiConfig
+import com.dominion.mobile.data.remote.DirectAiStore
 import com.dominion.mobile.data.remote.sanitizeDirectConfig
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -148,6 +150,16 @@ object KeySync {
         String(cipher.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
     }.getOrNull()
 
+    /** Seals an item as nonce||ciphertext Base64, the same format the PC uses. */
+    internal fun encryptItem(key: ByteArray, id: String, plaintext: ByteArray): String? = runCatching {
+        val cipher = Cipher.getInstance("ChaCha20-Poly1305")
+        val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "ChaCha20"), IvParameterSpec(nonce))
+        cipher.updateAAD((AAD_PREFIX + id).toByteArray(Charsets.UTF_8))
+        val ciphertext = cipher.doFinal(plaintext)
+        java.util.Base64.getEncoder().encodeToString(nonce + ciphertext)
+    }.getOrNull()
+
     fun load(context: Context): KeySyncState {
         val state = runCatching { store(context).load() }.getOrNull() ?: return KeySyncState()
         val normalized = normalizeKey(state.keyHex)
@@ -170,6 +182,57 @@ object KeySync {
         runCatching { store(context).clear() }
     }
 
+    private fun applyResult(
+        context: Context,
+        state: KeySyncState,
+        key: ByteArray,
+        result: EngineKeySyncResult
+    ): KeySyncState {
+        val now = System.currentTimeMillis()
+        if (!result.enabled) {
+            return state.copy(
+                items = emptyList(), syncedAt = now, pcEnabled = false, keyMismatch = false
+            ).also { save(context, it) }
+        }
+        if (!result.check.equals(checkFor(key), ignoreCase = true)) {
+            return state.copy(
+                items = emptyList(), syncedAt = now, pcEnabled = true, keyMismatch = true
+            ).also { save(context, it) }
+        }
+        val items = ArrayList<SyncedKey>()
+        var corrupt = false
+        for (item in result.items.sortedBy { it.lamport }) {
+            // Phone-uploaded source copies (`phone:*`) are excluded from the PC
+            // list; the imported provider already appears under `provider:*`.
+            if (item.id.startsWith("phone:")) continue
+            val plain = decrypt(key, item.id, item.ciphertext)
+            val obj = plain?.let {
+                runCatching {
+                    JsonParser.parseString(it).takeIf { root -> root.isJsonObject }?.asJsonObject
+                }.getOrNull()
+            }
+            if (obj == null) { corrupt = true; continue }
+            fun field(name: String): String =
+                obj.get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+            items.add(
+                SyncedKey(
+                    id = item.id,
+                    providerId = field("providerId"),
+                    name = field("name"),
+                    baseUrl = field("baseUrl"),
+                    model = field("model"),
+                    apiKey = field("apiKey"),
+                    updatedAt = item.updatedAt
+                )
+            )
+        }
+        val next = state.copy(
+            items = items, syncedAt = now, pcEnabled = true, keyMismatch = corrupt
+        )
+        save(context, next)
+        return next
+    }
+
     /** Pulls encrypted keys from the paired PC; null means offline/unpaired. */
     suspend fun sync(context: Context, engine: EngineConnectionRepository): KeySyncState? =
         withContext(Dispatchers.IO) {
@@ -177,46 +240,39 @@ object KeySync {
             if (!state.enabled) return@withContext state
             val key = hexToBytes(state.keyHex) ?: return@withContext null
             val result = engine.syncKeys() ?: return@withContext null
-            val now = System.currentTimeMillis()
-            if (!result.enabled) {
-                return@withContext state.copy(
-                    items = emptyList(), syncedAt = now, pcEnabled = false, keyMismatch = false
-                ).also { save(context, it) }
+            applyResult(context, state, key, result)
+        }
+
+    /**
+     * Encrypts this phone's Direct AI key with the recovery key and uploads it
+     * to the PC, which updates a matching provider or creates a new one.
+     */
+    suspend fun pushDirectKey(context: Context, engine: EngineConnectionRepository): Boolean =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val state = load(app)
+            if (!state.enabled || state.keyMismatch) return@withContext false
+            val key = hexToBytes(state.keyHex) ?: return@withContext false
+            val session = engine.current() ?: return@withContext false
+            val config = DirectAiStore(app).load() ?: return@withContext false
+            val tokenHash = MessageDigest.getInstance("SHA-256")
+                .digest(session.token.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            val id = "phone:" + tokenHash.take(12)
+            val payload = JsonObject().apply {
+                addProperty("v", 1)
+                addProperty("providerId", config.provider)
+                addProperty("name", config.label)
+                addProperty("baseUrl", config.baseUrl)
+                addProperty("model", config.model)
+                addProperty("apiKey", config.apiKey)
             }
-            if (!result.check.equals(checkFor(key), ignoreCase = true)) {
-                return@withContext state.copy(
-                    items = emptyList(), syncedAt = now, pcEnabled = true, keyMismatch = true
-                ).also { save(context, it) }
-            }
-            val items = ArrayList<SyncedKey>()
-            var corrupt = false
-            for (item in result.items.sortedBy { it.lamport }) {
-                val plain = decrypt(key, item.id, item.ciphertext)
-                val obj = plain?.let {
-                    runCatching {
-                        JsonParser.parseString(it).takeIf { root -> root.isJsonObject }?.asJsonObject
-                    }.getOrNull()
-                }
-                if (obj == null) { corrupt = true; continue }
-                fun field(name: String): String =
-                    obj.get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-                items.add(
-                    SyncedKey(
-                        id = item.id,
-                        providerId = field("providerId"),
-                        name = field("name"),
-                        baseUrl = field("baseUrl"),
-                        model = field("model"),
-                        apiKey = field("apiKey"),
-                        updatedAt = item.updatedAt
-                    )
-                )
-            }
-            val next = state.copy(
-                items = items, syncedAt = now, pcEnabled = true, keyMismatch = corrupt
-            )
-            save(context, next)
-            next
+            val ciphertext = encryptItem(key, id, payload.toString().toByteArray(Charsets.UTF_8))
+                ?: return@withContext false
+            val result = engine.syncKeys(listOf(EngineKeyPush(id, ciphertext)))
+                ?: return@withContext false
+            applyResult(app, state, key, result)
+            true
         }
 
     /** Builds a phone Direct-AI config from a synced PC provider, if usable. */

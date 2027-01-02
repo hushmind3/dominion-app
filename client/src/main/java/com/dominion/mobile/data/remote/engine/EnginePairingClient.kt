@@ -523,13 +523,26 @@ class EnginePairingClient internal constructor(
     }
 
     /** Pull end-to-end encrypted API-key items from the paired PC. */
-    suspend fun syncKeys(session: EngineSession): EngineKeySyncResult {
+    suspend fun syncKeys(
+        session: EngineSession,
+        push: List<EngineKeyPush> = emptyList()
+    ): EngineKeySyncResult {
         require(EngineSession.validToken(session.token)) { "invalid_token" }
         val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
         require(base == session.origin) { "invalid_origin" }
+        val payload = JsonObject().apply {
+            add("push", JsonArray().apply {
+                push.take(5).forEach { item ->
+                    add(JsonObject().apply {
+                        addProperty("id", item.id)
+                        addProperty("ciphertext", item.ciphertext)
+                    })
+                }
+            })
+        }
         val response = send(
             "POST", base, "/v1/pc/keys/sync", token = session.token,
-            body = "{}", maxBytes = 512 * 1024, readTimeoutMs = 30_000L, relaySession = session
+            body = payload.toString(), maxBytes = 512 * 1024, readTimeoutMs = 30_000L, relaySession = session
         )
         if (response.code == 401) {
             val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"

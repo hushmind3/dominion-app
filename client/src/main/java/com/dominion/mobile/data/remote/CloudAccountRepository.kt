@@ -270,6 +270,10 @@ class CloudAccountRepository(
 
     fun disableKeySync() = com.dominion.mobile.data.remote.engine.KeySync.disable(appContext)
 
+    /** Uploads this phone's Direct AI key (encrypted) to the paired PC. */
+    suspend fun pushDirectKeyToPc(): Boolean =
+        com.dominion.mobile.data.remote.engine.KeySync.pushDirectKey(appContext, engineConnection)
+
     /** Bidirectional structured-memory sync with the paired PC (null when offline). */
     suspend fun syncMemoriesFromEngine(
         memories: List<com.dominion.mobile.data.model.MemoryItem>,

@@ -425,10 +425,10 @@ class EngineConnectionRepository(
     }
 
     /** Best-effort encrypted API-key pull; null keeps the local synced keys. */
-    suspend fun syncKeys(): EngineKeySyncResult? {
+    suspend fun syncKeys(push: List<EngineKeyPush> = emptyList()): EngineKeySyncResult? {
         val session = current() ?: return null
         return try {
-            withFailover(session) { client.syncKeys(it) }
+            withFailover(session) { client.syncKeys(it, push) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {

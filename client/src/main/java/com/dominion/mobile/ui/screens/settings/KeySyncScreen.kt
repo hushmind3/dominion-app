@@ -57,6 +57,7 @@ fun KeySyncScreen(onBack: () -> Unit) {
     var keyInput by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var direct by remember { mutableStateOf(cloud.directInfo()) }
 
     suspend fun syncNow() {
         val result = runCatching { cloud.syncKeysFromEngine() }.getOrNull()
@@ -176,6 +177,46 @@ fun KeySyncScreen(onBack: () -> Unit) {
                     )
                 }
 
+                if (!state.keyMismatch) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        tr(lang, "폰 → PC 키 보내기", "Phone → PC key upload"),
+                        style = MaterialTheme.typography.titleSmall, color = p.textPrimary, fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    val directNow = direct
+                    Text(
+                        if (directNow != null) tr(lang,
+                            "이 폰의 Direct AI 키(${directNow.label} · ${directNow.model})를 암호화해 PC로 보냅니다. PC에서 같은 주소의 제공자 키가 갱신되거나 새 제공자로 추가됩니다.",
+                            "Encrypts and uploads this phone's Direct AI key (${directNow.label} · ${directNow.model}) to the PC. The matching provider key is updated or a new provider is added.")
+                        else tr(lang,
+                            "Direct AI 키를 설정하면 이 폰의 키를 PC로 보낼 수 있습니다. (PC 연결 → 직접 AI)",
+                            "Set up a Direct AI key to upload it to the PC. (PC connection → Direct AI)"),
+                        style = MaterialTheme.typography.bodySmall, color = p.textTertiary
+                    )
+                    if (directNow != null) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                busy = true; message = ""
+                                scope.launch {
+                                    val ok = runCatching { cloud.pushDirectKeyToPc() }.getOrDefault(false)
+                                    state = cloud.keySyncState()
+                                    message = if (ok) tr(lang,
+                                        "폰의 API 키를 PC로 보냈습니다. PC에서 같은 주소의 제공자 키가 갱신되거나 새 제공자로 추가되었습니다.",
+                                        "Uploaded this phone's API key to the PC. The matching provider key was updated or a new provider was added.")
+                                    else tr(lang,
+                                        "PC로 보내지 못했습니다. 키 동기화가 켜져 있고 이 폰에 Direct AI 키가 설정되어 있는지 확인하세요.",
+                                        "Could not upload to the PC. Check that key sync is on and Direct AI is configured on this phone.")
+                                    busy = false
+                                }
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(tr(lang, "이 폰의 API 키를 PC로 보내기", "Upload this phone's API key to the PC")) }
+                    }
+                }
+
                 if (state.items.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
                     Text(
@@ -197,6 +238,7 @@ fun KeySyncScreen(onBack: () -> Unit) {
                                     onClick = {
                                         runCatching {
                                             cloud.saveDirectAi(config)
+                                            direct = cloud.directInfo()
                                             message = tr(lang, "${key.name.ifBlank { "PC" }} 키를 직접 AI에 적용했습니다.", "Applied ${key.name.ifBlank { "PC" }} key to Direct AI.")
                                         }.onFailure {
                                             message = tr(lang, "키를 적용하지 못했습니다.", "Could not apply the key.")

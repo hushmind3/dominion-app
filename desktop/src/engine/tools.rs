@@ -125,9 +125,9 @@ pub fn definitions() -> Vec<Value> {
         tool("goal_finish","Close one of this session's goals: \"done\" when the objective is fully met, \"blocked\" when owner input is required to proceed",object(json!({"goalId":text("Goal id from goal_start or goal_status"),"status":json!({"type":"string","enum":["done","blocked"]}),"note":text("Optional closing summary, max 2000 characters")}),vec!["goalId","status"])),
         tool("task_status", "Check a delegated task's status or its parent-scoped Lead/Worker DAG", object(json!({"jobId": text("Job id"),"includeTeam":json!({"type":"boolean","description":"Include the sibling task DAG with status and dependency edges but no raw prompts"}),"waitSeconds":json!({"type":"integer","minimum":0,"maximum":60,"description":"완료 이벤트를 기다릴 최대 초. 실행 중이면 30~60으로 기다려 반복 모델 조회를 피합니다. 기본 0."})}), vec![crate::fields::identity::JOB_ID])),
         tool("account_status", "List OAuth accounts connected to DOMINION", object(json!({}), vec![])),
-        tool("fill_secret", "Fill a saved site login into the current browser page: field \"password\" injects the saved password and field \"totp\" injects the current 6-digit code. Only works when the current page hostname exactly matches the saved site, never submits the form, and never reveals the secret to the model or logs (approval required).", object(json!({
+        tool("fill_secret", "Fill a saved site login into the current browser page: field \"username\" injects the saved username and field \"password\" injects the saved password. Only works when the current page hostname exactly matches the saved site, never submits the form, and never reveals the secret to the model or logs (approval required). TOTP auto-fill is temporarily unavailable pending safety verification; do not attempt field \"totp\".", object(json!({
             "site": text("Saved site hostname, e.g. example.com"),
-            "field": json!({"type": "string", "enum": ["password", "totp"], "description": "password: saved password; totp: current 6-digit TOTP code"}),
+            "field": json!({"type": "string", "enum": ["username", "password"], "description": "username: saved username; password: saved password. TOTP auto-fill is temporarily disabled."}),
             "selector": text("CSS selector of the input field on the current page")
         }), vec!["site", "field", "selector"])),
         tool("mail_search", "Search the connected email account's INBOX (read-only). Returns recent messages with uid, from, subject and date. Use mail_read for the body.", object(json!({
@@ -1235,6 +1235,26 @@ const HTTP_REDIRECT_LIMIT: usize = 5;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_secret_schema_matches_username_password_contract_and_hides_disabled_totp() {
+        let defs = definitions();
+        let tool = defs
+            .iter()
+            .find(|def| def["function"]["name"] == "fill_secret")
+            .expect("fill_secret tool");
+        let function = &tool["function"];
+        let fields = function["parameters"]["properties"]["field"]["enum"]
+            .as_array()
+            .expect("field enum");
+        let names: Vec<&str> = fields.iter().filter_map(Value::as_str).collect();
+        assert_eq!(names, vec!["username", "password"]);
+        let description = function["description"].as_str().unwrap_or("");
+        assert!(description.contains("username"));
+        assert!(description.contains("password"));
+        assert!(description.contains("temporarily unavailable"));
+        assert!(!description.contains("injects the current 6-digit code"));
+    }
 
     #[test]
     fn web_search_parsers_produce_real_source_urls_not_empty_success() {

@@ -77,8 +77,8 @@ export function SiteLoginsPanel(){
  return <Panel className="min-w-0 p-5" data-site-logins>
   <Subheading title={en?'Site logins':'사이트 로그인'} extra={<KeyRound size={19} className="text-muted"/>}/>
   <p className="text-ui-tiny leading-5 text-muted">
-   {en?'Saved passwords and TOTP secrets are encrypted in the local vault and are never shown again. The AI can fill them only on the matching site through fill_secret, without seeing the secret.'
-    :'비밀번호와 TOTP 비밀키는 로컬 금고에 암호화되어 저장되며 다시 화면에 표시되지 않습니다. AI는 fill_secret 도구로 같은 사이트에서만 비밀값을 보지 않은 채 입력할 수 있습니다.'}
+   {en?'Saved usernames, passwords and TOTP secrets are encrypted in the local vault and are never shown again. Through fill_secret the AI can fill only the saved username or password on the matching site without seeing the secret. TOTP auto-fill is temporarily disabled pending safety verification; saved TOTP secrets stay encrypted in the vault.'
+    :'저장한 아이디·비밀번호·TOTP 비밀키는 로컬 금고에 암호화되어 다시 화면에 표시되지 않습니다. AI는 fill_secret 도구로 같은 사이트에서만 저장된 아이디 또는 비밀번호를 비밀값을 보지 않은 채 입력할 수 있습니다. TOTP 자동 입력은 보호 검증 전까지 일시 중지되어 있으며, 저장된 TOTP 비밀키는 금고에 암호화된 채 유지됩니다.'}
   </p>
   {error&&<div role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-ui-tiny text-rose-700">{error}</div>}
   {message&&<div role="status" className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-ui-tiny text-emerald-800"><Check size={14}/>{message}</div>}
@@ -88,7 +88,7 @@ export function SiteLoginsPanel(){
     <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-divider-soft bg-surface-soft px-3 py-2">
      <div className="min-w-0">
       <strong className="block truncate text-ui-sm text-ink">{item.site}</strong>
-      <small className="text-ui-micro text-muted">{item.username} · {item.hasTotp?(en?'Password + TOTP':'비밀번호 + TOTP'):(en?'Password':'비밀번호')}</small>
+      <small className="text-ui-micro text-muted">{item.username} · {item.hasTotp?(en?'Password + TOTP (auto-fill paused)':'비밀번호 + TOTP (자동 입력 중지)'):(en?'Password':'비밀번호')}</small>
      </div>
      <div className="flex gap-1">
       <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={()=>openEdit(item)}><Pencil size={13}/> {en?'Edit':'수정'}</Button>
@@ -111,10 +111,11 @@ export function SiteLoginsPanel(){
     <FormField label={editing&&editing.hasPassword?(en?'New password (leave blank to keep)':'새 비밀번호 (비우면 유지)'):(en?'Password':'비밀번호')}>
      <TextInput type="password" value={password} onChange={event=>setPassword(event.target.value)} autoComplete="new-password" disabled={busy}/>
     </FormField>
-    <FormField label={editing&&editing.hasTotp?(en?'New TOTP secret (optional)':'새 TOTP 비밀키 (선택)'):(en?'TOTP secret (optional)':'TOTP 비밀키 (선택)')}>
+    <FormField label={editing&&editing.hasTotp?(en?'New TOTP secret (optional · auto-fill paused)':'새 TOTP 비밀키 (선택 · 자동 입력 중지)'):(en?'TOTP secret (optional · auto-fill paused)':'TOTP 비밀키 (선택 · 자동 입력 중지)')}>
      <TextInput type="password" value={totp} onChange={event=>setTotp(event.target.value)} placeholder="Base32" autoComplete="off" disabled={busy}/>
     </FormField>
    </div>
+   <p className="text-ui-micro leading-4 text-muted">{en?'TOTP secrets are stored encrypted, but automatic TOTP filling is disabled until protection checks are complete.': 'TOTP 비밀키는 암호화해 저장되지만, 보호 검증이 끝날 때까지 자동 입력은 중지되어 있습니다.'}</p>
    {editing?.hasTotp&&<label className="flex items-center gap-2 text-ui-tiny text-ink-muted">
     <input type="checkbox" checked={removeTotp} onChange={event=>setRemoveTotp(event.target.checked)} disabled={busy}/>
     {en?'Remove saved TOTP secret':'저장된 TOTP 비밀키 삭제'}

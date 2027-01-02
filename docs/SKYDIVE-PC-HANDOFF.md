@@ -54,3 +54,28 @@
   3. **그룹방 초대 모델**: 방 생성 후 비서/사람을 초대하는 카톡 단톡방 방식으로 정리.
   4. **설계 Phase 0 선행**: 모델 로더 draft 단독 선택 차단 + PC 전용 요청 외부 제공자 차단(`resolve_route` localOnly)과 회귀 시험.
 - **이미 완료·커밋**: `fill_secret` 계약/TOTP 안내(`0836c42`, main `56cc59500`), 폰→PC API 키 업로드·문서 27개 이관(app main `0531041a3`·`56cc59500`), PC↔폰 identity 5종·구조화 기억·API키 양방향·E2E 릴레이 실기기 검증(branch1 `591de89ec`).
+
+## 2027-01-02 구현 상태 구분 (같은 기준으로 정리)
+아래는 "구현·검증됨 / 부분 구현(요구와 어긋남) / 미구현"을 같은 형식으로 구분한 현재 기준선이다. 검증 안 된 것은 구현으로 표기하지 않는다.
+
+### 구현·검증됨
+- PC↔폰 identity 문서 5종(`SOUL/USER/MEMORY/SKILLS/DOCS`) 양방향 LWW op-log 동기화 — Galaxy S25 실기기 왕복, 테스트 통과.
+- 폰 구조화 기억(`MemoryItem`) ↔ PC MEMORY 양방향 동기화(추가·수정·삭제·tombstone) — 실기기 검증, 테스트 5개.
+- API 키 종단간 암호화 동기화: PC→폰 pull(복구 키 Crockford 56자+체크섬), 폰→PC 업로드(push, PC provider 신규/갱신), 키 회전·불일치 감지 — 폰 UI 업로드·ledger `phone:*` 생성 실기기 확인, provider import 단위 테스트.
+- 자체 호스팅 릴레이(`dominion relay`) + E2E 봉투(기기 토큰 해시 파생 키, ChaCha20-Poly1305, AAD reqId, 신선도·재전송 캐시, 화이트리스트 전달) — 엔진 loopback 바인드 상태에서 실기기 양방향 검증.
+- `fill_secret` 계약 정합(스키마 `username/password`, TOTP 자동 입력 중지 명시) + 사이트 로그인 UI 안내 — 테스트·브라우저 테스트 14/14·MCP 18/18.
+- branch1 문서 md 27개 `desktop/docs` 이관, PC 위임/팀 작업의 상위 대화 문맥 공유(`side_chat.rs`, 1,800자 발췌).
+
+### 부분 구현 (요구와 어긋남)
+- **에이전트/비서**: PC에 9개 페르소나 에이전트(ainz~shalltear, `desktop/personas`)와 AGENT 레코드는 있으나 별도 에이전트 모드로 남아 있고, "페르소나 가진 비서로 대체"되지 않음. 폰에는 프리셋 5개(몽글·모모·루나·테오·하루)만 있고 페르소나·모델·스킬 설정은 동기화되지 않음.
+- **사이드 대화**: 상위 대화 문맥 공유는 있으나 `tool_delegation.rs`는 위임마다 UUID 세션, `team_orchestrator.rs`는 작업마다 `team:...:session:i`를 새로 생성 → 비서별 지속 세션 요구와 어긋남. `TeamWorkflowPanel` 사이드 링크도 작업 전용 세션을 엶.
+- **장기기억 MD**: PC `notebook.rs`에 12종+ 문서(SOUL/USER/AGENTS·MEMORY/GOALS/LEARNING·프로젝트 5종·skills/*/SKILL.md)와 리비전·복원은 구현됨. 폰은 5종 요약 문서 + 구조화 기억만 동기화되고 나머지 문서·스킬 본문·리비전은 미동기화.
+- **그룹방**: PC 방 기능은 있으나 "카톡 단톡방처럼 초대" 모델로 정리되지 않음.
+
+### 미구현
+- 에이전트(비서) 정의·페르소나(SOUL)·모델/스킬 설정·사이드 세션의 PC↔폰 동기화 및 폰 프리셋 대체.
+- 비서별 지속 사이드 대화 세션(작업/메시지마다 새 세션 금지) 구현과 기존 세션 마이그레이션.
+- 카톡 단톡방식 그룹방 초대 모델(PC·폰).
+- 설계 Phase 0: 모델 로더 draft 단독 선택 차단(현재 desktop 모델 로더에 draft 개념 없음), PC 전용(localOnly) 요청의 외부 제공자 재중계 차단(`resolve_route`가 `dominion/free-auto`에서 외부 provider 선택 가능).
+- 설계 `shared/turn-policy` 공통 판단 코어(PC/JNI/WASM), 엔진 어댑터/호환성 목록·서명 업데이트, `/v2/changes` 변경 로그 동기화.
+- MCP 저장→발견→승인→호출·사이트 로그인 금고→승인→입력의 가짜 자격증명 E2E, 그룹 자동 학습·9인 실제 대화, 토큰·캐시 적중률 실측.

@@ -7,6 +7,24 @@ import java.util.UUID
 /** A contract-level engine refusal. `code` is always a stable ASCII token, never a secret. */
 class EngineRequestException(val status: Int, val code: String) : java.io.IOException(code)
 
+/** PC identity/documents projected for the phone's local MD files. */
+data class EngineIdentityDocs(
+    val soul: String = "",
+    val user: String = "",
+    val memory: String = "",
+    val skills: String = "",
+    val docs: String = "",
+    val updatedAt: String = ""
+) {
+    override fun toString(): String =
+        "EngineIdentityDocs(soul=${soul.length}, user=${user.length}, memory=${memory.length}, skills=${skills.length}, docs=${docs.length})"
+}
+
+/** One PC chat session that the paired phone can list and continue. */
+data class EngineConversation(val id: String, val title: String, val updatedAt: Long)
+/** One transcript message of a PC chat session. */
+data class EngineSessionMessage(val id: String, val role: String, val content: String, val createdAt: Long)
+
 /**
  * Consumer-facing engine URL policy (docs/TAILSCALE-PLAN.md §2.1–2.2).
  *

@@ -6,22 +6,36 @@ import java.io.File
 /**
  * Device-local persistent identity documents, independent of any model,
  * engine, API provider or sync state. Pattern follows Hermes Agent's
- * SOUL.md / USER.md / MEMORY.md (bounded Markdown, injected at session start).
+ * SOUL.md / USER.md / MEMORY.md (bounded Markdown, injected at session start),
+ * extended with SKILLS.md / DOCS.md summaries synced automatically from the
+ * paired PC so skills and project documents follow the user to the phone.
  * Stored only in this app's private storage; never uploaded on its own.
  */
 object LocalIdentityDocs {
     const val SOUL = "SOUL.md"
     const val USER = "USER.md"
     const val MEMORY = "MEMORY.md"
-    val DOCS = listOf(SOUL, USER, MEMORY)
+    const val SKILLS = "SKILLS.md"
+    const val DOCS_MD = "DOCS.md"
+    val DOCS = listOf(SOUL, USER, MEMORY, SKILLS, DOCS_MD)
 
-    private val limits = mapOf(SOUL to 4_000, USER to 1_375, MEMORY to 2_200)
+    private val limits = mapOf(
+        SOUL to 4_000,
+        USER to 1_375,
+        MEMORY to 2_200,
+        SKILLS to 2_600,
+        DOCS_MD to 3_600
+    )
     private val defaults = mapOf(
         SOUL to "# SOUL\n\n- 너는 DOMINION이다. 사용자의 개인 AI 비서다.\n- 어떤 모델·엔진·API를 쓰더라도 이 정체성과 말투를 유지한다.\n- 친절하고 간결한 존댓말로 답하고, 모르는 것은 모른다고 말한다.\n",
         USER to "# USER\n\n- 아직 기록된 사용자 정보가 없습니다. 이름·선호·말투를 알려주면 여기에 기록한다.\n",
-        MEMORY to "# MEMORY\n\n- 아직 기록된 기억이 없습니다. 반복해서 필요한 사실·환경·교훈을 여기에 기록한다.\n"
+        MEMORY to "# MEMORY\n\n- 아직 기록된 기억이 없습니다. 반복해서 필요한 사실·환경·교훈을 여기에 기록한다.\n",
+        SKILLS to "",
+        DOCS_MD to ""
     )
-    private const val MAX_PROMPT_CHARS = 6_000
+    // Keep the injected block within the 4,000-char identity field accepted by
+    // the PC and Cloud completion contracts.
+    private const val MAX_PROMPT_CHARS = 3_900
 
     fun limit(name: String): Int = limits[name] ?: 2_000
 
@@ -38,7 +52,7 @@ object LocalIdentityDocs {
         val target = file(context, name) ?: return ""
         return try {
             if (target.isFile) target.readText(Charsets.UTF_8).take(limit(name))
-            else (defaults[name] ?: "").also { target.writeText(it, Charsets.UTF_8) }
+            else (defaults[name] ?: "").also { if (it.isNotEmpty()) target.writeText(it, Charsets.UTF_8) }
         } catch (_: Exception) {
             defaults[name] ?: ""
         }
@@ -61,6 +75,20 @@ object LocalIdentityDocs {
         }
     }
 
+    private fun withHeader(name: String, title: String, body: String): String {
+        val text = body.trim()
+        if (text.startsWith("#")) return text
+        return "# $title\n\n$text"
+    }
+
+    private fun writeSynced(context: Context, name: String, title: String, incoming: String): Boolean {
+        val body = incoming.trim()
+        if (body.isEmpty()) return false
+        val next = withHeader(name, title, body)
+        if (read(context, name).trim() == next.trim()) return false
+        return save(context, name, next)
+    }
+
     /** Automatic PC → phone persona sync; no user configuration required. */
     @Synchronized
     fun syncSoulFromPc(context: Context, soul: String): Boolean {
@@ -69,6 +97,29 @@ object LocalIdentityDocs {
         val next = "# SOUL\n\n" + text.take(limit(SOUL) - 10) + "\n"
         if (read(context, SOUL).trim() == next.trim()) return false
         return save(context, SOUL, next)
+    }
+
+    /**
+     * Automatic PC → phone sync of every bounded identity/reference document.
+     * Blank fields are left untouched so an empty PC field never erases the
+     * phone's last good copy or its defaults.
+     */
+    @Synchronized
+    fun syncFromPc(
+        context: Context,
+        soul: String,
+        user: String,
+        memory: String,
+        skills: String,
+        docs: String
+    ): Boolean {
+        var changed = false
+        if (soul.isNotBlank()) changed = syncSoulFromPc(context, soul) || changed
+        changed = writeSynced(context, USER, "USER", user) || changed
+        changed = writeSynced(context, MEMORY, "MEMORY", memory) || changed
+        changed = writeSynced(context, SKILLS, "SKILLS", skills) || changed
+        changed = writeSynced(context, DOCS_MD, "DOCS", docs) || changed
+        return changed
     }
 
     /** System-prompt block shared by every inference route (PC, cloud, local). */

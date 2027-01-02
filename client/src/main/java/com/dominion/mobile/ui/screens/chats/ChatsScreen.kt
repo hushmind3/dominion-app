@@ -78,7 +78,8 @@ fun ChatsScreen(
     onMute: (String, Boolean) -> Unit,
     onRename: (String, String) -> Unit,
     onDelete: (String) -> Unit,
-    onMarkRead: (String) -> Unit
+    onMarkRead: (String) -> Unit,
+    onOpenPcChats: () -> Unit = {}
 ) {
     val p = LocalDominionPalette.current
     val lang = LocalLang.current
@@ -86,9 +87,14 @@ fun ChatsScreen(
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
 
+    // PC-originated sessions live in their own folder (PC 대화) so the main
+    // chat list stays clean with only the phone's own conversations.
     val ordered = state.conversations
-        .filterNot { it.request || it.kind==com.dominion.mobile.data.model.ConversationKind.TASK }
+        .filterNot { it.request || it.kind==com.dominion.mobile.data.model.ConversationKind.TASK || it.tab == "pc" }
         .sortedWith(compareByDescending<Conversation> { it.pinned }.thenByDescending { it.updatedAt })
+    val pcChatCount = state.conversations.count {
+        it.tab == "pc" && !it.request && it.kind != com.dominion.mobile.data.model.ConversationKind.TASK
+    }
     val pinned = ordered.filter { it.pinned }
     val rest = ordered.filterNot { it.pinned }
     val own = state.myCharacter()
@@ -145,6 +151,41 @@ fun ChatsScreen(
                         message = tr(lang, "오늘은 무엇을 함께 해볼까요?", "What should we do together today?"),
                         onNewChat = onNewChat
                     )
+                }
+                if (pcChatCount > 0) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(p.cardSoft)
+                                .clickable(onClick = onOpenPcChats)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    tr(lang, "PC 대화", "PC chats"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = p.textPrimary
+                                )
+                                Text(
+                                    tr(lang, "PC에서 이어서 작업한 대화 ${pcChatCount}개", "Continue your PC conversations · ${pcChatCount}"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = p.textTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                tr(lang, "보기", "Open"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = p.blue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
                 if (pinned.isNotEmpty()) {
                     item { SectionLabel(tr(lang, "고정됨", "Pinned"), Modifier.padding(horizontal = 20.dp)) }

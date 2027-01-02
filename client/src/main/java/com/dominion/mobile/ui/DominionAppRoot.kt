@@ -296,6 +296,13 @@ fun DominionAppRoot(vm: AppViewModel) {
                 )
                 }
             }
+            composable(Routes.PC_CHATS) {
+                com.dominion.mobile.ui.screens.chats.PcChatsScreen(
+                    state = state,
+                    onBack = { nav.popBackStack() },
+                    onOpenChat = { id -> nav.navigate(Routes.chat(id)) }
+                )
+            }
             composable(Routes.CALL) {
                 CallScreen(state = state, vm = vm, onBack = { nav.popBackStack() },
                     onOpenChat = { id ->

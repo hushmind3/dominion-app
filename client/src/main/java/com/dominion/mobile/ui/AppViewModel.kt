@@ -77,7 +77,10 @@ class AppViewModel(
     fun consumeNotificationRoom() { _notificationRoom.value = null }
 
     suspend fun refreshServer() = repo.refresh()
-    suspend fun synchronizeServer() = repo.synchronizeEngine()
+    suspend fun synchronizeServer() {
+        repo.synchronizeEngine()
+        retryQueuedMessages()
+    }
     fun engineChangeSignals()=repo.engineChangeSignals()
     suspend fun synchronizeChange(change:com.dominion.mobile.data.remote.EngineChange)=repo.synchronizeChange(change)
 
@@ -313,36 +316,85 @@ class AppViewModel(
         deliverRemoteMessage(message)
     }
 
+    /**
+     * A PC-only message that failed before any connection was established is
+     * stored locally as SENDING + offline_queue instead of FAILED. It is sent
+     * automatically once the paired PC becomes reachable again (network
+     * recovery signal or the periodic foreground sync).
+     */
+    private val queuedRetries = mutableSetOf<String>()
+
+    private fun isOfflineQueueError(error: Throwable): Boolean =
+        repo.localExecution &&
+            error is com.dominion.mobile.data.remote.engine.PcUnreachable &&
+            error !is com.dominion.mobile.data.remote.engine.EngineRequestException
+
+    suspend fun retryQueuedMessages() {
+        if (!repo.localExecution) return
+        val pending = repo.state.value.conversations.flatMap { conv ->
+            conv.messages.filter {
+                it.sender == MessageSender.USER && it.status == MessageStatus.SENDING &&
+                    it.jobStatus == "offline_queue"
+            }.map { conv.id to it }
+        }.sortedBy { it.second.createdAt }.take(8)
+        for ((conversationId, message) in pending) {
+            if (message.id in queuedRetries) continue
+            if (repo.connection.value != com.dominion.mobile.data.ConnectionState.CONNECTED) break
+            val current = repo.state.value.conversation(conversationId)?.messages
+                ?.firstOrNull { it.id == message.id } ?: continue
+            if (current.status != MessageStatus.SENDING || current.jobStatus != "offline_queue") continue
+            queuedRetries.add(message.id)
+            try {
+                deliverRemoteMessageNow(conversationId, current)
+            } finally {
+                queuedRetries.remove(message.id)
+            }
+        }
+    }
+
     private fun deliverRemoteMessage(message: Message) {
-        val conversationId = message.conversationId
-        viewModelScope.launch {
-            val acknowledgement = try {
-                repo.deliverMessage(conversationId, message)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
+        viewModelScope.launch { deliverRemoteMessageNow(message.conversationId, message) }
+    }
+
+    private suspend fun deliverRemoteMessageNow(conversationId: String, message: Message) {
+        val acknowledgement = try {
+            repo.deliverMessage(conversationId, message)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (isOfflineQueueError(error)) {
+                _notice.value = "PC에 연결되지 않아 대기 중입니다. 연결되면 자동으로 보냅니다."
+                mutate { s ->
+                    s.withConversation(conversationId) { conv ->
+                        conv.copy(messages = conv.messages.map {
+                            if (it.id == message.id)
+                                it.copy(status = MessageStatus.SENDING, jobStatus = "offline_queue") else it
+                        })
+                    }
+                }
+            } else {
                 _notice.value = com.dominion.mobile.data.remote.inferenceFailureMessage(error)
                 mutate { s ->
                     s.withConversation(conversationId) { conv ->
                         conv.copy(messages = conv.messages.map {
                             if (it.id == message.id && it.status == MessageStatus.SENDING)
-                                it.copy(status = MessageStatus.FAILED) else it
+                                it.copy(status = MessageStatus.FAILED, jobStatus = "failed") else it
                         })
                     }
                 }
-                return@launch
             }
-
-            // A history refresh can win the race with POST acknowledgement.
-            // Merge the durable job ID into the already reconciled row as well.
-            if (state.value.conversation(conversationId)?.messages?.any {
-                it.id == message.id || it.clientMessageId == message.id || it.id == acknowledgement.id
-            } == true) applyServerMessages(conversationId, listOf(acknowledgement))
-            // The room execution controller tracks actual server job state and
-            // refreshes history. Never infer this job is complete from another
-            // assistant message, and never impose the old one-minute cutoff.
-            refreshConversation(conversationId)
+            return
         }
+
+        // A history refresh can win the race with POST acknowledgement.
+        // Merge the durable job ID into the already reconciled row as well.
+        if (state.value.conversation(conversationId)?.messages?.any {
+            it.id == message.id || it.clientMessageId == message.id || it.id == acknowledgement.id
+        } == true) applyServerMessages(conversationId, listOf(acknowledgement))
+        // The room execution controller tracks actual server job state and
+        // refreshes history. Never infer this job is complete from another
+        // assistant message, and never impose the old one-minute cutoff.
+        refreshConversation(conversationId)
     }
 
     private fun applyServerMessages(conversationId: String, server: List<Message>) {
@@ -495,7 +547,10 @@ class AppViewModel(
 
     // -------------------------------------------------------------------- calls
 
+    fun realtimeCallAvailable():Boolean=repo.realtimeCallAvailable()
+
     fun beginVoice(roomId:String):Boolean {
+        if(!realtimeCallAvailable())return false
         val snapshot=state.value
         val requested=snapshot.conversation(roomId)?:return false
         val room=if(requested.kind==ConversationKind.TASK)snapshot.conversationFor(requested.characterId)?:return false else requested
@@ -511,6 +566,7 @@ class AppViewModel(
     }
 
     fun startCall(conversationId: String, video: Boolean, realtimeAgent: Boolean = true): Boolean {
+        if (!realtimeCallAvailable()) return false
         val snapshot = repo.state.value
         val conversation = snapshot.conversation(conversationId) ?: return false
         if(!realtimeAgent)return false

@@ -666,12 +666,14 @@ fun ChatRoomScreen(
                 tint=if(voiceBusy)p.danger else if(hasDraft)p.onBubbleOutgoing else p.textPrimary,
                 size=48.dp
             )
-            Spacer(Modifier.width(6.dp))
-            GlyphButton(Glyph.PHONE,onClick={
-                if(state.call?.conversationId==conversationId)onStartCall(false)
-                else if(!voiceBusy&&vm.beginVoice(conversationId)){dismissComposer()}
-                else context.toast(tr(lang,"진행 중인 통화를 먼저 종료해 주세요.","End the current call first."))
-            },contentDescription=tr(lang,"전화","Call"),background=p.raised,size=48.dp)
+            if (vm.realtimeCallAvailable() || state.call?.conversationId == conversationId) {
+                Spacer(Modifier.width(6.dp))
+                GlyphButton(Glyph.PHONE,onClick={
+                    if(state.call?.conversationId==conversationId)onStartCall(false)
+                    else if(!voiceBusy&&vm.beginVoice(conversationId)){dismissComposer()}
+                    else context.toast(tr(lang,"진행 중인 통화를 먼저 종료해 주세요.","End the current call first."))
+                },contentDescription=tr(lang,"전화","Call"),background=p.raised,size=48.dp)
+            }
         }
     }
 
@@ -724,7 +726,7 @@ fun ChatRoomScreen(
     if (showMenu) {
         AppBottomSheet(onDismiss = { showMenu = false }) {
             SheetTitle(conversation.title(state.characters), character.tagline)
-            SheetRow(tr(lang,"음성 대화","Voice conversation"),Glyph.MIC){
+            if (vm.realtimeCallAvailable()) SheetRow(tr(lang,"음성 대화","Voice conversation"),Glyph.MIC){
                 showMenu=false
                 if(!voiceBusy&&vm.beginVoice(conversationId))dismissComposer()
                 else context.toast(tr(lang,"다른 음성 연결을 종료하세요.","End the other voice session."))

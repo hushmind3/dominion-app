@@ -39,7 +39,7 @@ fun RealtimeCallDialog(vm: AppViewModel, onStart: (Boolean) -> Unit, onDismiss: 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (cloud)
-                    "DOMINION Cloud의 실시간 음성 에이전트가 LiveKit 통화방에 접속합니다. 마이크는 스트리밍 전송되고, 서버 에이전트가 음성 인식·응답·중단 처리를 수행합니다."
+                    "선택한 실시간 음성 서버(LiveKit 등)에 접속합니다. 이 기능은 사용자가 직접 설정한 경우에만 동작하며, 기본 앱은 휴대폰 내장 음성 기능을 사용합니다."
                     else "비서 AI 에이전트가 실제 통화방에 접속한 뒤 음성을 송출합니다. 모델·도구·기억과 작업 기록은 현재 비서 대화방에 연결됩니다.")
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (!loading && !supported) {

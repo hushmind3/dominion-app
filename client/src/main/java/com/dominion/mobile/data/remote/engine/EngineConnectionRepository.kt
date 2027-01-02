@@ -278,16 +278,48 @@ class EngineConnectionRepository(
         }
     }
 
-    /** Best-effort PC SOUL fetch; errors never clear a paired session. */
-    suspend fun identitySoul(): String? {
+    /** Best-effort PC identity/documents fetch; errors never clear a paired session. */
+    suspend fun identityDocs(): EngineIdentityDocs? {
         val session = current() ?: return null
         return try {
-            client.identitySoul(session)
+            client.identityDocs(session)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Compatibility wrapper for callers that only need SOUL. */
+    suspend fun identitySoul(): String? = identityDocs()?.soul?.takeIf { it.isNotBlank() }
+
+    /** Best-effort PC conversation list; null means offline/unpaired, keep local state. */
+    suspend fun conversations(): List<EngineConversation>? {
+        val session = current() ?: return null
+        return try {
+            client.conversations(session)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Best-effort transcript of one PC conversation; null keeps local messages. */
+    suspend fun conversationMessages(sessionId: String): List<EngineSessionMessage>? {
+        val session = current() ?: return null
+        if (!UUID_REGEX.matches(sessionId)) return null
+        return try {
+            client.conversationMessages(session, sessionId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private companion object {
+        val UUID_REGEX = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     }
 
     /** Local inference call. 401 clears the session; every other failure keeps it. */

@@ -64,10 +64,12 @@ class MobileRuntimeModules(
 
     internal suspend fun complete(cloud: CloudAccountRepository, model: String,
         messages: List<CloudChatMessage>, maxTokens: Int = 512, nativeTools: List<String>? = null,
-        images: List<String>? = null, identity: String? = null): CloudCompletion {
+        images: List<String>? = null, identity: String? = null, sessionId: String? = null): CloudCompletion {
+        val pcSession = sessionId?.takeIf { PC_SESSION_ID.matches(it) }
         val request = CloudCompletionRequest(model, messages, max_tokens = maxTokens, native_tools = nativeTools,
-            images = images?.takeIf { it.isNotEmpty() }, identity = identity?.takeIf { it.isNotBlank() }).validated()
-        val answer = if (inference == null) cloud.completeForMobile(model, messages, maxTokens, nativeTools, images, identity)
+            images = images?.takeIf { it.isNotEmpty() }, identity = identity?.takeIf { it.isNotBlank() },
+            session_id = pcSession).validated()
+        val answer = if (inference == null) cloud.completeForMobile(model, messages, maxTokens, nativeTools, images, identity, pcSession)
             else {
                 val account = requireNotNull(cloud.savedAccountId())
                 inference.complete(request).also { check(cloud.savedAccountId() == account) }
@@ -78,6 +80,10 @@ class MobileRuntimeModules(
     }
 
     private val allowedReads = setOf("web.search", "browser.read", "browser.links")
+
+    private companion object {
+        val PC_SESSION_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    }
 
     internal suspend fun availableReads(cloud: CloudAccountRepository): Set<String> =
         (if (reads == null) cloud.directToolNames() else reads.available()).intersect(allowedReads)

@@ -20,6 +20,7 @@ object Routes {
     const val CALL = "call"
     const val SEARCH = "search"
     const val NEW_CHAT = "newchat"
+    const val PC_CHATS = "pc-chats"
     const val SETTINGS = "settings"
     const val ACCOUNT = "account"
     const val CLOUD_ACCOUNT = "cloud-account"

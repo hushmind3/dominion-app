@@ -47,7 +47,8 @@ fun QuickAssistantScreen(state: AppState, vm: AppViewModel, onBack: () -> Unit,
             }
         }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(modifier = Modifier.fillMaxWidth(), enabled = state.conversation(selected) != null && state.call == null,
+            if (vm.realtimeCallAvailable()) Button(modifier = Modifier.fillMaxWidth(),
+                enabled = state.conversation(selected) != null && state.call == null,
                 onClick = { vm.beginVoice(selected) }) { Text("음성 대화") }
             OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = state.conversation(selected) != null,
                 onClick = {

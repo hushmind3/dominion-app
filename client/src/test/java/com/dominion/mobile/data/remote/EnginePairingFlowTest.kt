@@ -376,4 +376,55 @@ class EnginePairingFlowTest {
         assertEquals(before, transport.calls.size)
     }
 
+
+    @Test fun pcConversationIdentityEndpointsAndSessionFieldAreValidated() = runBlocking {
+        val session = EngineSession(origin, "집 PC", deviceToken, DEVICE_ID, "lan", 900).validated()
+        val pcSessionId = "11111111-2222-4333-8444-555555555555"
+        val transport = FakeTransport { call ->
+            when (call.url) {
+                "$origin/v1/pc/conversations" -> EngineHttpResponse(
+                    200,
+                    """{"conversations":[{"id":"$pcSessionId","title":"PC 대화","updatedAt":1700000000000},{"id":"not-a-uuid","title":"무시","updatedAt":1}]}"""
+                )
+                "$origin/v1/pc/conversations/$pcSessionId/messages" -> EngineHttpResponse(
+                    200,
+                    """{"messages":[{"id":"m1","role":"user","content":"PC 질문","createdAt":1700000000000},{"id":"m2","role":"tool","content":"무시","createdAt":1700000000001},{"id":"m3","role":"assistant","content":"PC 답변","createdAt":1700000001000}]}"""
+                )
+                "$origin/v1/identity" -> EngineHttpResponse(
+                    200,
+                    """{"soul":"PC SOUL","user":"# USER","memory":"# MEMORY","skills":"# SKILLS","docs":"# DOCS","updatedAt":"2027-01-02 00:00:00"}"""
+                )
+                else -> error("unexpected request ${call.url}")
+            }
+        }
+        val client = EnginePairingClient(transport)
+        val conversations = client.conversations(session)
+        assertEquals(1, conversations.size)
+        assertEquals(pcSessionId, conversations[0].id)
+        assertEquals("PC 대화", conversations[0].title)
+        assertEquals(1700000000000L, conversations[0].updatedAt)
+
+        val messages = client.conversationMessages(session, pcSessionId)
+        assertEquals(2, messages.size)
+        assertEquals("PC 질문", messages[0].content)
+        assertEquals("assistant", messages[1].role)
+
+        val docs = client.identityDocs(session)
+        assertEquals("PC SOUL", docs.soul)
+        assertEquals("# SKILLS", docs.skills)
+        assertEquals("# DOCS", docs.docs)
+
+        val valid = CloudCompletionRequest(
+            "dominion/free-auto", listOf(CloudChatMessage("user", "hi")), session_id = pcSessionId
+        ).validated()
+        assertEquals(pcSessionId, valid.session_id)
+        for (bad in listOf("not-a-uuid", "11111111-2222-4333-8444-55555555555G", "")) {
+            assertTrue(runCatching {
+                CloudCompletionRequest(
+                    "dominion/free-auto", listOf(CloudChatMessage("user", "hi")), session_id = bad
+                ).validated()
+            }.isFailure)
+        }
+    }
+
 }

@@ -11,6 +11,9 @@ interface DominionRepository {
     val state: StateFlow<AppState>
     val connection: StateFlow<ConnectionState>
     val localExecution:Boolean get()=false
+    /** Optional paid realtime voice (LiveKit via a user-configured Cloud/relay).
+     * Default builds use the phone's free built-in dictation/TTS instead. */
+    fun realtimeCallAvailable():Boolean = false
     suspend fun refreshServiceConnections():List<com.dominion.mobile.data.remote.ServiceConnectionMetadata> = emptyList()
     suspend fun loadNativeScreen(route:String,actions:Set<String>,systemKinds:Set<String>,refresh:Boolean=false):NativeUiScreen =
         error("Native screen source unavailable")

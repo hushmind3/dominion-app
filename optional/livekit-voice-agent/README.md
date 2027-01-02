@@ -1,13 +1,18 @@
-# A-4 hosted voice agent
+# (선택) LiveKit 실시간 음성 에이전트 — 직접 가입·배포하는 사람만 사용
 
-Android LiveKitMediaAdapter와 같은 영속 대화/비서에 연결되는 양방향 음성 워커다. LiveKit Cloud의 기존 dominion-voice agent를 사용하며 소비자 PC/로컬 서버가 필요하지 않다. 현재 배포 ID와 인수 상태는 [HANDOFF](../docs/HANDOFF.md), 교체 계약은 [ARCHITECTURE](../docs/ARCHITECTURE.md) 참조.
+> **기본 앱에는 포함되지 않는 선택 모듈입니다.** DOMINION의 PC·모바일·같은 Wi‑Fi 페어링·대화·SOUL·기억·동기화는 이 폴더 없이 동작합니다.
+> 기본 음성 입력·읽기는 휴대폰/OS의 무료 음성 기능(Google 음성 인식·TTS 등)을 사용합니다.
+> 더 자연스러운 양방향 실시간 음성을 원하는 **사용자 본인**이 LiveKit Cloud(또는 자체 LiveKit 서버)에 가입해 본인 키와 본인 비용으로 직접 배포하는 용도입니다. 프로젝트나 저장소 소유자는 LiveKit/STT/TTS 키, 호스팅, 비용을 제공하지 않습니다.
+> 이 폴더의 `LICENSE.livekit-agents`는 사용한 오픈소스 부품(LiveKit Agents, Apache-2.0)의 원문 라이선스 사본입니다. DOMINION 본체 라이선스는 루트 `LICENSE`(MIT)입니다.
+
+Android LiveKitMediaAdapter와 같은 영속 대화/비서에 연결되는 양방향 음성 워커다. LiveKit Cloud의 기존 dominion-voice agent를 사용하며 소비자 PC/로컬 서버가 필요하지 않다. 현재 배포 ID와 인수 상태는 [HANDOFF](../../docs/HANDOFF.md), 교체 계약은 [ARCHITECTURE](../../docs/ARCHITECTURE.md) 참조.
 
 ## 실행과 설정
 
 - Python3.12, LiveKit Agents/plugin1.9.0, openai3.28.0 호환 SDK. Dockerfile의5파일 빌드 context와 requirements 고정 사용. 유료 OpenAI 공급자 기본값 없음.
 - 기존 `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`는 hosted project secrets다. 모바일 앱/대화/모델에 전달하지 않는다. key/account를 매 통화 재등록하지 않는다.
 - `DOMINION_VOICE_MODEL_URL`은 A-4 Worker `/v1/realtime` 호환 base, model은 `dominion/free-auto`. dispatch의 짧은 inferenceGrant로 원래 앱 세션/계정 한도·철회를 검증한다. 모델 소비자 설정·Workers AI·유료 fallback 없음. `voice_config.py`가 조립/지원/오류 경계를 검사한다.
-- STT `deepgram/nova-3`, TTS `cartesia/sonic-3`, 한국어. 기존 LiveKit Build 관리형 inference 무료 hard cap 조건을 운영자가 확인한다. 별도 direct Deepgram/Cartesia/OpenAI 키를 기본 요구하지 않음. 공급자/모델 변경은 비용/능력 검증 후 조립에서 선택한다.
+- STT `deepgram/nova-3`, TTS `cartesia/sonic-3`, 한국어. 기존 LiveKit Build 관리형 inference 무료 hard cap 조건을 직접 배포하는 사용자가 본인 계정에서 확인한다. 별도 direct Deepgram/Cartesia/OpenAI 키를 기본 요구하지 않음. 공급자/모델 변경은 비용/능력 검증 후 조립에서 선택한다.
 - 서버의 stable voice preset/공개 UUID 매핑을 trusted dispatch binding으로 전달하고 Character.voicePreset을 매 turn 해석한다. 말투와 화자는 별도다. 기본 fallback도 trusted mapping만 사용, TTS system default fallback 금지. 앱 preview와 같은 음색/모델을 사용한다.
 
 ## 세션·대화·도구

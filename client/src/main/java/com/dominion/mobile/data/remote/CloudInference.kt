@@ -24,7 +24,9 @@ internal fun inferenceFailureMessage(error:Throwable):String = when(error){
 data class CloudChatMessage(val role:String,val content:String)
 data class CloudCompletionRequest(val model:String,val messages:List<CloudChatMessage>,
     val max_tokens:Int=512,val stream:Boolean=false,val native_tools:List<String>?=null,
-    val images:List<String>?=null,val identity:String?=null) {
+    val images:List<String>?=null,val identity:String?=null,
+    /** PC conversation session id (UUID) for continuing a PC chat; null for Cloud or one-off calls. */
+    val session_id:String?=null) {
     fun validated():CloudCompletionRequest {
         require(model.matches(Regex("[A-Za-z0-9@._:/-]{1,160}")) && max_tokens in 1..1024 && !stream)
         require(messages.size in 1..12 && messages.last().role=="user" &&
@@ -36,10 +38,12 @@ data class CloudCompletionRequest(val model:String,val messages:List<CloudChatMe
             images.all{it.length<=4_000_000 && IMAGE_DATA_URL.matches(it)} &&
             images.sumOf{it.length}<=8_000_000))
         require(identity==null || (identity.isNotBlank() && identity.length<=4000))
+        require(session_id==null || SESSION_ID.matches(session_id))
         return this
     }
     private companion object {
         val IMAGE_DATA_URL=Regex("^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")
+        val SESSION_ID=Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     }
 }
 data class CloudCompletionChoice(val message:CloudChatMessage?=null)

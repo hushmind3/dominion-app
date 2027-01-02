@@ -24,6 +24,9 @@ import com.dominion.mobile.data.model.MessageSender
 import com.dominion.mobile.data.model.MessageKind
 import com.dominion.mobile.data.model.MessageCard
 import com.dominion.mobile.data.model.CardKind
+import com.dominion.mobile.data.model.MessageStatus
+import com.dominion.mobile.data.model.Conversation
+import com.dominion.mobile.data.model.ConversationKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +45,8 @@ internal fun cloudJobFeatureUnavailable(error:retrofit2.HttpException):Boolean{
     return body.contains("Cloud jobs not configured",ignoreCase=true)
 }
 
+private val PC_SESSION_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
 class RemoteBackedRepository(
     private val store: LocalStore,
     private val onRemindersChanged: (List<com.dominion.mobile.data.model.ScheduleItem>) -> Unit = {},
@@ -55,6 +60,7 @@ class RemoteBackedRepository(
 ) : DominionRepository {
 
     override val localExecution:Boolean get()=true
+    override fun realtimeCallAvailable():Boolean=mobileCloud?.realtimeCallAvailable()==true
     private val workSessions by lazy { executionModules.bindWork(requireNotNull(mobileCloud)) }
     private val realtimeRooms by lazy { executionModules.bindRealtime(requireNotNull(mobileCloud)) }
     private val nativeScreens by lazy { NativeScreenRepository(mobileCloud, store.nativeUiScreens, nativeUiModules,
@@ -1416,8 +1422,117 @@ class RemoteBackedRepository(
 
     private val roomMutationLock = Mutex()
 
+    /** Merge PC chat sessions into the phone's conversation list by sessionId.
+     * Phone-originated conversations stay until their first turn creates the
+     * matching PC session; once it exists both sides share one conversation. */
+    private suspend fun syncPcConversations() {
+        val cloud = mobileCloud ?: return
+        if (cloud.savedAccountId() == null) return
+        val pcList = cloud.pcConversations() ?: return
+        if (pcList.isEmpty()) return
+        var changed = false
+        update { current ->
+            val hidden = current.hiddenRooms.orEmpty()
+            val visible = pcList.filter { it.id !in hidden }
+            if (visible.isEmpty()) return@update current
+            val mappedSessions = HashSet<String>()
+            val mapped = ArrayList<Conversation>(visible.size)
+            for (pc in visible) {
+                mappedSessions.add(pc.id)
+                val existing = current.conversations.firstOrNull { it.sessionId == pc.id }
+                if (existing != null) {
+                    val title = pc.title.trim().takeIf { it.isNotEmpty() }
+                    val updated = maxOf(existing.updatedAt, pc.updatedAt)
+                    val next = if (existing.titleOverride == title && existing.updatedAt == updated) existing
+                        else existing.copy(titleOverride = title ?: existing.titleOverride, updatedAt = updated)
+                    if (next !== existing) changed = true
+                    mapped.add(next)
+                } else {
+                    mapped.add(Conversation(
+                        id = pc.id,
+                        characterId = "preset_my_id",
+                        titleOverride = pc.title.ifBlank { "새 대화" },
+                        kind = ConversationKind.DIRECT,
+                        tab = "pc",
+                        sessionId = pc.id,
+                        updatedAt = if (pc.updatedAt > 0L) pc.updatedAt else System.currentTimeMillis()
+                    ))
+                    changed = true
+                }
+            }
+            if (!changed) return@update current
+            // Keep phone-only conversations and conversations the PC no longer lists
+            // (e.g. local-only chats while offline). Mapped sessions are replaced in place.
+            val locals = current.conversations.filter { it.sessionId == null || it.sessionId !in mappedSessions }
+            current.copy(conversations = mapped + locals)
+        }
+        if (changed) store.saveStateNow(state.value)
+    }
+
+    private fun mergePcTranscript(
+        conversationId: String,
+        local: List<Message>,
+        remote: List<com.dominion.mobile.data.remote.engine.EngineSessionMessage>
+    ): List<Message> {
+        if (remote.isEmpty()) return local
+        val remoteMessages = remote.mapNotNull { item ->
+            val sender = when (item.role) {
+                "user" -> MessageSender.USER
+                "assistant" -> MessageSender.ASSISTANT
+                else -> return@mapNotNull null
+            }
+            Message(
+                id = "pc_" + item.id,
+                conversationId = conversationId,
+                sender = sender,
+                text = item.content,
+                kind = MessageKind.TEXT,
+                createdAt = if (item.createdAt > 0L) item.createdAt else System.currentTimeMillis(),
+                status = MessageStatus.SENT
+            )
+        }
+        if (remoteMessages.isEmpty()) return local
+        val used = BooleanArray(remoteMessages.size)
+        val extras = ArrayList<Message>()
+        for (localMessage in local) {
+            if (localMessage.kind == MessageKind.TEXT && localMessage.sender != MessageSender.SYSTEM) {
+                val match = remoteMessages.indices.firstOrNull { index ->
+                    !used[index] && remoteMessages[index].sender == localMessage.sender &&
+                        remoteMessages[index].text == localMessage.text
+                }
+                if (match != null) {
+                    used[match] = true
+                    continue
+                }
+            }
+            extras.add(localMessage)
+        }
+        return (remoteMessages + extras).sortedWith(
+            compareBy<Message> { it.createdAt }.thenBy { if (it.id.startsWith("pc_")) 0 else 1 }
+        )
+    }
+
     override suspend fun refreshRoomHistory(id: String) = roomMutationLock.withLock {
-        check(state.value.conversation(id)!=null)
+        val conversation = state.value.conversation(id) ?: return@withLock
+        val sessionId = conversation.sessionId ?: return@withLock
+        if (!PC_SESSION_ID.matches(sessionId)) return@withLock
+        val cloud = mobileCloud ?: return@withLock
+        val remote = try { cloud.pcConversationMessages(sessionId) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null } ?: return@withLock
+        if (remote.isEmpty()) return@withLock
+        var changed = false
+        update { current ->
+            val local = current.conversation(id) ?: return@update current
+            val merged = mergePcTranscript(id, local.messages, remote)
+            if (merged == local.messages) return@update current
+            changed = true
+            val latest = maxOf(local.updatedAt, merged.maxOfOrNull { it.createdAt } ?: local.updatedAt)
+            current.copy(conversations = current.conversations.map {
+                if (it.id == id) local.copy(messages = merged, updatedAt = latest) else it
+            })
+        }
+        if (changed) store.saveStateNow(state.value)
     }
 
     override suspend fun resetRoom(id: String, restoreLastRequest: Boolean) = roomMutationLock.withLock {
@@ -1525,6 +1640,14 @@ class RemoteBackedRepository(
             }
             if(connection.value!=ConnectionState.CONNECTED)return false
             var ok=true
+            // Same PC identity/documents (SOUL/USER/MEMORY/skills/docs) and the
+            // PC's own chat sessions follow the user onto the phone.
+            try { mobileCloud?.syncIdentityFromEngine() }
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){}
+            try { syncPcConversations() }
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){ok=false}
             state.value.mobileActions.orEmpty().filter{it.tool=="phone.inquire"&&it.status=="launching"}
                 .map{it.roomId}.distinct().forEach{room->
                     try{mobile.refreshPhoneInquiry(room)}catch(e:CancellationException){throw e}catch(_:Exception){ok=false}

@@ -21,6 +21,7 @@ private const val JSON_LIMIT = 16 * 1024
 // CloudCompletionResponse.content may be up to 16,000 chars (≤ 64 KB UTF-8).
 private const val COMPLETION_LIMIT = 96 * 1024
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+private val UUID_REGEX = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 internal data class EngineHttpResponse(val code: Int, val body: String)
 
@@ -82,9 +83,10 @@ internal class OkHttpEngineTransport : EngineHttpTransport {
             chain.proceed(chain.request())
         }.build().newCall(builder.build())
         val result = try { call.execute() } catch (failure: IOException) {
-            if (!connected.get() && !call.isCanceled() &&
-                (failure is java.net.ConnectException || failure is java.net.UnknownHostException ||
-                 failure is java.net.NoRouteToHostException || failure is java.net.SocketTimeoutException)) {
+            // Any failure before OkHttp reached its network interceptor happened
+            // during DNS/TCP/TLS connect: the request was never sent, so it is
+            // safe to surface as PcUnreachable and queue/retry later.
+            if (!connected.get() && !call.isCanceled()) {
                 throw PcUnreachable(failure)
             }
             throw failure
@@ -270,18 +272,92 @@ class EnginePairingClient internal constructor(
         if (status != "revoked") throw EngineRequestException(200, "invalid_response")
     }
 
-    /** Pulls the PC owner persona (SOUL) for automatic phone sync. */
-    suspend fun identitySoul(session: EngineSession): String {
+    /** Pulls the PC owner persona and bounded documents for automatic phone sync. */
+    suspend fun identityDocs(session: EngineSession): EngineIdentityDocs {
         require(EngineSession.validToken(session.token)) { "invalid_token" }
         val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
         require(base == session.origin) { "invalid_origin" }
-        val response = send("GET", base, "/v1/identity", token = session.token)
+        val response = send("GET", base, "/v1/identity", token = session.token, maxBytes = 256 * 1024)
         if (response.code == 401) {
             val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
             throw EngineRequestException(401, code)
         }
         if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
-        return parseObject(response.body).string("soul") ?: ""
+        val obj = parseObject(response.body)
+        fun text(key: String) = obj.string(key)?.takeIf { it.isNotBlank() } ?: ""
+        return EngineIdentityDocs(
+            soul = text("soul"),
+            user = text("user"),
+            memory = text("memory"),
+            skills = text("skills"),
+            docs = text("docs"),
+            updatedAt = text("updatedAt")
+        )
+    }
+
+    /** Compatibility wrapper for callers that only need the PC SOUL. */
+    suspend fun identitySoul(session: EngineSession): String = identityDocs(session).soul
+
+    /** PC chat conversations visible to the paired phone. */
+    suspend fun conversations(session: EngineSession): List<EngineConversation> {
+        require(EngineSession.validToken(session.token)) { "invalid_token" }
+        val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
+        require(base == session.origin) { "invalid_origin" }
+        val response = send("GET", base, "/v1/pc/conversations", token = session.token, maxBytes = 512 * 1024)
+        if (response.code == 401) {
+            val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
+            throw EngineRequestException(401, code)
+        }
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        val root = parseObject(response.body)
+        val array = root.get("conversations")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?: throw EngineRequestException(200, "invalid_response")
+        val result = ArrayList<EngineConversation>(array.size())
+        for (element in array) {
+            val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val id = obj.string("id") ?: continue
+            if (!UUID_REGEX.matches(id)) continue
+            val title = (obj.string("title") ?: "새 대화").take(200)
+            val updated = obj.get("updatedAt")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong ?: 0L
+            result.add(EngineConversation(id, title, updated))
+            if (result.size >= 200) break
+        }
+        return result
+    }
+
+    /** Messages of one PC chat conversation (for opening and continuing it). */
+    suspend fun conversationMessages(session: EngineSession, sessionId: String): List<EngineSessionMessage> {
+        require(EngineSession.validToken(session.token)) { "invalid_token" }
+        require(UUID_REGEX.matches(sessionId)) { "invalid_request" }
+        val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
+        require(base == session.origin) { "invalid_origin" }
+        val response = send(
+            "GET",
+            base,
+            "/v1/pc/conversations/$sessionId/messages",
+            token = session.token,
+            maxBytes = 512 * 1024
+        )
+        if (response.code == 401) {
+            val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
+            throw EngineRequestException(401, code)
+        }
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        val root = parseObject(response.body)
+        val array = root.get("messages")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?: throw EngineRequestException(200, "invalid_response")
+        val result = ArrayList<EngineSessionMessage>(array.size())
+        for (element in array) {
+            val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val id = obj.string("id") ?: continue
+            val role = obj.string("role") ?: continue
+            if (role != "user" && role != "assistant") continue
+            val content = obj.string("content") ?: continue
+            if (content.isBlank() || content.length > 16000) continue
+            val createdAt = obj.get("createdAt")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong ?: 0L
+            result.add(EngineSessionMessage(id, role, content, createdAt))
+        }
+        return result
     }
 
     suspend fun complete(session: EngineSession, request: CloudCompletionRequest): CloudCompletionResponse {

@@ -226,6 +226,10 @@ class CloudAccountRepository(
     private val engineStore: EngineConnectionStore = EngineConnectionStore(context.applicationContext),
     private val engineConnection: EngineConnectionRepository = EngineConnectionRepository(engineStore)
 ) {
+    private companion object {
+        val PC_SESSION_ID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    }
+
     private val appContext = context.applicationContext
     private val store = EncryptedRecordStore(appContext, "dominion_cloud_session", MobileSession::class.java)
     private val lock = Mutex()
@@ -243,15 +247,55 @@ class CloudAccountRepository(
     /** Cloud is an optional add-on; unconfigured builds never advertise it. */
     fun cloudConfigured(): Boolean =
         !CLOUD_ORIGIN.contains("your-worker") && !CLOUD_ORIGIN.contains("your-subdomain")
+    /** Realtime LiveKit calls are an optional BYO add-on, never a default cost.
+     * Shown only when this build has a configured Cloud endpoint and the user
+     * signed in there themselves. */
+    fun realtimeCallAvailable(): Boolean =
+        cloudConfigured() && !cloudSession()?.verifiedAccountId.isNullOrBlank()
 
-    /** Automatic PC SOUL → on-device SOUL.md sync (no user action). */
-    suspend fun syncIdentityFromEngine() {
-        val soul = engineConnection.identitySoul() ?: return
-        if (soul.isBlank()) return
+    private var identitySyncCheckedAt = 0L
+
+    /** Automatic PC → on-device identity/documents sync (no user action). */
+    suspend fun syncIdentityFromEngine(force: Boolean = false) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && identitySyncCheckedAt != 0L && now - identitySyncCheckedAt < 30_000L) return
+        val docs = engineConnection.identityDocs() ?: return
+        identitySyncCheckedAt = now
         withContext(Dispatchers.IO) {
-            com.dominion.mobile.data.local.LocalIdentityDocs.syncSoulFromPc(appContext, soul)
+            com.dominion.mobile.data.local.LocalIdentityDocs.syncFromPc(
+                appContext, docs.soul, docs.user, docs.memory, docs.skills, docs.docs
+            )
         }
     }
+
+    /** True when plain phone text should run directly on the paired PC harness. */
+    fun pcDirectEligible(): Boolean =
+        engineConnection.current() != null && (localMode() || hybridEnabled())
+
+    /** True when there is no Cloud fallback, so PC unreachable must stay queued. */
+    fun pcDirectRequired(): Boolean = localMode() && engineConnection.current() != null
+
+    /** One clean user turn on the paired PC harness in a shared PC session. */
+    suspend fun pcTurn(sessionId: String, text: String, identity: String?): CloudCompletion {
+        require(PC_SESSION_ID.matches(sessionId)) { "invalid_session" }
+        val request = CloudCompletionRequest(
+            "dominion/free-auto",
+            listOf(CloudChatMessage("user", text.take(16000))),
+            max_tokens = 512,
+            identity = identity?.takeIf { it.isNotBlank() }?.take(3900),
+            session_id = sessionId
+        ).validated()
+        return engineConnection.complete(request).verified(request.model)
+    }
+
+    /** PC chat conversations for the paired phone; null = offline/unpaired. */
+    suspend fun pcConversations(): List<com.dominion.mobile.data.remote.engine.EngineConversation>? =
+        engineConnection.conversations()
+
+    suspend fun pcConversationMessages(
+        sessionId: String
+    ): List<com.dominion.mobile.data.remote.engine.EngineSessionMessage>? =
+        engineConnection.conversationMessages(sessionId)
 
     fun hybridAvailable() = !cloudSession()?.verifiedAccountId.isNullOrBlank() && engineConnection.current() != null
     fun hybridEnabled(): Boolean {
@@ -563,12 +607,13 @@ class CloudAccountRepository(
      * every completion. Do not perform redundant status/me/catalog requests per
      * model step; refresh/selection still check the real account and model list. */
     suspend fun completeForMobile(model:String,messages:List<CloudChatMessage>,maxTokens:Int=512,nativeTools:List<String>?=null,
-        images:List<String>?=null,identity:String?=null):CloudCompletion =
+        images:List<String>?=null,identity:String?=null,sessionId:String?=null):CloudCompletion =
         withContext(Dispatchers.IO){
             val imagePayloads=images?.takeIf{it.isNotEmpty()}
             val identityPayload=identity?.takeIf{it.isNotBlank()}
+            val sessionPayload=sessionId?.takeIf{PC_SESSION_ID.matches(it)}
             if(localMode()){
-                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload).validated()
+                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload,session_id=sessionPayload).validated()
                 return@withContext engineConnection.complete(request).verified(request.model)
             }
             withSessionToken{token->
@@ -578,7 +623,7 @@ class CloudAccountRepository(
                     val key = binding(owner, pc.token)
                     if (runCatching { hybrid.load()?.binding }.getOrNull() == key &&
                         (offlineBinding != key || android.os.SystemClock.elapsedRealtime() >= retryAfter)) {
-                        val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload).validated()
+                        val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload,session_id=sessionPayload).validated()
                         try {
                             return@withSessionToken engineConnection.complete(request, pc).verified(request.model)
                         } catch (offline: com.dominion.mobile.data.remote.engine.PcUnreachable) {

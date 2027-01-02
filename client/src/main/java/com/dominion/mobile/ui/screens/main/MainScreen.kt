@@ -130,7 +130,8 @@ fun MainScreen(
                             onMute = vm::setMuted,
                             onRename = vm::renameConversation,
                             onDelete = vm::deleteConversation,
-                            onMarkRead = vm::markConversationRead
+                            onMarkRead = vm::markConversationRead,
+                            onOpenPcChats = { onNavigate(Routes.PC_CHATS) }
                         )
                         TabId.EXPLORE -> ExploreScreen(
                             state = state,

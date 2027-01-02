@@ -4,7 +4,7 @@
 
 ## 보존해야 할 운영 설정
 
-- 실제 Worker 이름 dominion-cloud. 기존 D1/KV/Browser Run/LiveKit/auth/encryption/FCM/cron 및 secrets를 보존한다. 배포 때 live bundle과 bindings를 먼저 읽고 바뀐 모듈만 대조/갱신한다. 단순 wrangler 기본값으로 덮어쓰지 않는다.
+- **(선택 사항)** 이 Worker는 기본 제공되지 않는다. 사용자가 본인 Cloudflare 계정과 비용으로 직접 배포할 때만 쓴다. 실제 Worker 이름 dominion-cloud. 기존 D1/KV/Browser Run/LiveKit/auth/encryption/FCM/cron 및 secrets를 보존한다. 배포 때 live bundle과 bindings를 먼저 읽고 바뀐 모듈만 대조/갱신한다. 단순 wrangler 기본값으로 덮어쓰지 않는다.
 - 소비자 LLM은 인증된 Worker→dominion AI Gateway→운영자가 허용한 외부 무료 모델만. `dominion/free-auto`가 현재 허용 모델을 순환한다. byok_only/no-wholesale·로그/캐시 차단·공유 쿼터/쿨다운·정확한 응답 모델 검증 유지. 유료/Workers AI/direct fallback·자동 결제 금지.
 - 공급자 원본 키는 Gateway Secrets Store, Worker는 계정 한정 A4_GATEWAY_TOKEN만 사용. 운영 flags/무료 조건과 실제 응답 성공은 별개다. Groq/Kilo/OpenRouter 현재flags 및 BlockRun/KEYLESS 비활성은 HANDOFF 참조. 신규 모델은 실제 무료 조건/충분한 burst와 할당 검증 후 명시 opt-in한다.
 - 소비자 기본 일간20회, TEST_ACCOUNT_IDS에 기존 owner QA 예외1000회. provider 전체 공유 한도는 별도이며 예외 계정도 우회하지 못한다. 기존 카운터를 초기화하지 않는다.
@@ -22,11 +22,11 @@
 
 - 인증 GET `/v1/ui/screens/settings/{autonomy,service-account}`. 동일 data-only JS 정의를 APK seed에도 포함한다. a4-screen/v1/ETag/304·내용 hash·지원 명령 검사·계정별 암호화 캐시를 사용한다. 서버 JSON은 모델 권한/임의 네트워크 코드를 실행하지 않는다.
 - `/v1/voice/dictation/sessions` POST→native 또는 cloud grant, `/{id}` PUT 종료 report, `/v1/voice/dictation/stream/{id}` WS. 계정/app session-bound 해시 token·90초 grant·20초16k mono PCM·최대4 동시 lease·6attempt·2배 replay 예산. raw PCM/전사는 D1에 저장하지 않는다.
-- Google/OS native와 cloud streaming, LiveKit 실시간 통화를 구분. cloud 기본은 기존 LiveKit 관리형 Deepgram nova-3/ko. `LIVEKIT_SPEECH_FREE_CONFIRMED=1`은 운영 Build 무료 hard cap 확인값이며 실제 결제 상한 자체가 아니다. direct Soniox/Deepgram은 별도 무료 확인/키 opt-in 전 비활성.
+- Google/OS native와 cloud streaming, LiveKit 실시간 통화(선택)를 구분한다. 기본 앱은 휴대폰/OS 무료 음성 기능을 쓰고, LiveKit 실시간 통화는 사용자가 본인 LiveKit 계정과 키를 붙인 경우에만 동작한다. cloud 설정에서 LiveKit 관리형 Deepgram nova-3/ko를 쓸 경우에도 그 계정·비용은 배포한 사용자의 것이다. `LIVEKIT_SPEECH_FREE_CONFIRMED=1`은 운영 Build 무료 hard cap 확인값이며 실제 결제 상한 자체가 아니다. direct Soniox/Deepgram은 별도 무료 확인/키 opt-in 전 비활성.
 - 관리형 STT WS encoding은 `pcm_s16le`, direct Deepgram은 `linear16`. managed finalize는 소켓 종료를 보장하지 않으므로 확정 전사 이후3초 inactivity로 끝내며 provisional을 성공으로 승격하지 않는다. 늦은 세션/계정 변경과 네트워크 취소를 검사한다.
 - `/v1/voice/presets` GET, `/v1/voice/preview` POST: stable 한국어3preset/고정 문장/동일 관리형 TTS 모델·화자의 bounded WAV, 계정60preview/day. 소비자 공급자/키/주소 선택 없음, system default fallback 차단.
-- `/v1/realtime/rooms`는 기존 hosted voice agent와 mobile 참가자 binding을 발급. voiceSession/SID/nonce/epoch 인가와 재연결 재인가, 원래 계정 철회/한도에 묶인 inferenceGrant는 private dispatch만 보유. `/v1/realtime/chat/completions`는 free-auto와 trusted 도구5개만 허용. `tool_choice=none`을 auto로 바꾸지 않는다. 현재 공개 도구의 trusted 안내는 이전 이력 뒤/최신 user 앞에 넣어 과거 능력 부정 답변과 구분하며 음성 max_tokens는192다. 실제 media/기억/업무 연결은 [voice-agent 운영](../voice-agent/README.md) 참조.
-- 기존 `/v1/voice/transcriptions`, `/v1/voice/speech`, `/v1/voice/capabilities`는 호환 소비자용 별도 계약이다. 기본 통화는 Android TTS로 채팅을 읽는 순차 dialog가 아니며 LiveKit 원격 audio다. 이들 레거시 API가 전체 음성 인수 완료를 뜻하지 않는다.
+- `/v1/realtime/rooms`는 기존 hosted voice agent와 mobile 참가자 binding을 발급. voiceSession/SID/nonce/epoch 인가와 재연결 재인가, 원래 계정 철회/한도에 묶인 inferenceGrant는 private dispatch만 보유. `/v1/realtime/chat/completions`는 free-auto와 trusted 도구5개만 허용. `tool_choice=none`을 auto로 바꾸지 않는다. 현재 공개 도구의 trusted 안내는 이전 이력 뒤/최신 user 앞에 넣어 과거 능력 부정 답변과 구분하며 음성 max_tokens는192다. 실제 media/기억/업무 연결은 [LiveKit 음성 에이전트(선택, 본인 가입·비용)](../optional/livekit-voice-agent/README.md) 참조.
+- 기존 `/v1/voice/transcriptions`, `/v1/voice/speech`, `/v1/voice/capabilities`는 이 Worker를 직접 배포한 경우에만 쓰는 선택 계약이다. 기본 앱의 통화/음성 입력·읽기는 휴대폰 내장 음성 기능이며, LiveKit 원격 audio는 선택 모듈이다.
 
 ## 업무·데이터·배포
 

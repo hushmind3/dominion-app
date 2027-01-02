@@ -151,7 +151,7 @@ fun CharacterScreen(
                     ) {
                         Text(tr(lang, "대화하기", "Chat"), color = p.onActionPrimary, style = MaterialTheme.typography.labelMedium)
                     }
-                    Box(
+                    if (vm.realtimeCallAvailable()) Box(
                         Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .background(p.card)

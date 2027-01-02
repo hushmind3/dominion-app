@@ -438,6 +438,33 @@ internal class MobileHarness(
             val character=requireNotNull(state().character(room.characterId))
             val lang=state().settings.lang
             val model="dominion/free-auto"
+            // Paired PC direct turn: plain text runs on the PC harness in the same
+            // PC conversation session, so phone and PC continue one transcript.
+            // Phone-side prompt/correction loops are skipped here because the PC
+            // harness already owns tools, memory, skills and history.
+            if (owner.kind == MessageKind.TEXT && owner.attachmentIds.isNullOrEmpty() &&
+                room.sessionId.matches(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")) &&
+                cloud.pcDirectEligible()) {
+                val identity = com.dominion.mobile.data.local.LocalIdentityDocs.promptBlock(context)
+                val direct = try {
+                    cloud.pcTurn(room.sessionId, owner.text, identity)
+                } catch (offline: com.dominion.mobile.data.remote.engine.PcUnreachable) {
+                    if (cloud.pcDirectRequired()) throw offline else null
+                }
+                if (direct != null) {
+                    val ack=owner.copy(status=MessageStatus.SENT,clientMessageId=owner.id,jobId=job,modelId=direct.model)
+                    val reply=Message(id="mobile-reply:"+owner.id,conversationId=roomId,sender=MessageSender.ASSISTANT,
+                        text=direct.content,replyTo=owner.id,modelId=direct.model,jobId=job,authorAgentId=character.id)
+                    update{st->
+                        check(st.conversation(roomId)?.sessionId==expected)
+                        st.copy(conversations=st.conversations.map{c->if(c.id==roomId)c.copy(
+                            messages=c.messages.filterNot{it.id==reply.id}.map{if(it.id==owner.id)ack else it}+reply,
+                            updatedAt=System.currentTimeMillis())else c})
+                    }
+                    persist()
+                    return state().conversation(roomId)!!.messages.single{it.id==owner.id}
+                }
+            }
             val canOfferWorkflow=initialLookup==null&&owner.kind!=MessageKind.TASK&&
                 owner.text.trim().length in 3..1500&&owner.attachmentIds.orEmpty().isEmpty()
             val enabledTools=(if(initialLookup!=null)tools else availableTools()).filter{
@@ -610,7 +637,8 @@ For goal-oriented tasks, consider whether actual observations reveal a material 
                         val gate=SingleTurnInference {
                             runtimeModules.complete(cloud,model,turn.messages,nativeTools=toolsForTurn,
                                 images=chatImages.takeIf{it.isNotEmpty()},
-                                identity=identityPrompt.takeIf{it.isNotBlank()})
+                                identity=identityPrompt.takeIf{it.isNotBlank()},
+                                sessionId=room.sessionId)
                         }
                         val candidate=try{strategy.next(turn,gate)}finally{gate.close()}
                         MobileStrategyGuard.answer(candidate,model)

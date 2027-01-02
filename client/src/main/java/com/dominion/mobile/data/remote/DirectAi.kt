@@ -65,6 +65,13 @@ internal val DIRECT_PROVIDER_PRESETS = listOf(
         note = "AI Studio에서 발급한 무료 Gemini API 키를 넣고 사용할 모델 ID를 입력하세요. 무료 티어는 입력·출력이 Google 제품 개선에 사용됩니다."
     ),
     DirectProviderPreset(
+        id = "deepseek",
+        label = "DeepSeek",
+        baseUrl = "https://api.deepseek.com/v1",
+        defaultModel = "deepseek-chat",
+        note = "DeepSeek API 키로 사용합니다. 사용량·요금은 DeepSeek 계정 정책을 따릅니다."
+    ),
+    DirectProviderPreset(
         id = "custom",
         label = "직접 입력 (OpenAI 호환)",
         baseUrl = "",

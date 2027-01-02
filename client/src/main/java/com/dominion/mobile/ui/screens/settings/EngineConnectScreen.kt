@@ -116,6 +116,7 @@ fun EngineConnectScreen(
     var captureTarget by remember { mutableStateOf<CameraCapture.Target?>(null) }
     var discovered by remember { mutableStateOf<List<DiscoveredPc>>(emptyList()) }
     var showPcConnect by remember { mutableStateOf(false) }
+    var showModelConnect by remember { mutableStateOf(false) }
     var showApiSheet by remember { mutableStateOf(false) }
     var apiProvider by remember { mutableStateOf(DIRECT_PROVIDER_PRESETS.first().id) }
     var apiKeyInput by remember { mutableStateOf("") }
@@ -403,7 +404,7 @@ fun EngineConnectScreen(
                 Text("Dominion", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = p.textPrimary)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    tr(lang, "PC 연결도, Google 계정 시작도 선택하면 됩니다", "Connect a PC or start with Google — your choice"),
+                    tr(lang, "PC 연결도, AI 모델 연결도 선택하면 됩니다", "Connect a PC or an AI model — your choice"),
                     style = MaterialTheme.typography.titleSmall, color = p.textSecondary, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(18.dp))
@@ -481,24 +482,90 @@ fun EngineConnectScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Button(
-                        onClick = { startOpenRouterGoogle() },
+                        onClick = {
+                            showModelConnect = !showModelConnect
+                            showPcConnect = false
+                            if (!showModelConnect) showApiSheet = false
+                        },
                         enabled = !anyBusy,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (directBusy && !busy) tr(lang, "브라우저에서 승인하세요…", "Approve in the browser…")
-                            else tr(lang, "Google / OpenRouter로 시작", "Start with Google / OpenRouter"))
+                    ) { Text(tr(lang, "AI 모델 연결", "Connect an AI model")) }
+                    if (showModelConnect) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            tr(lang, "원하는 업체를 고르세요. OpenRouter는 Google 계정 간편 로그인을 지원합니다.",
+                                "Choose a provider. OpenRouter supports quick Google sign-in."),
+                            style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { startOpenRouterGoogle() },
+                                enabled = !anyBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("OpenRouter")
+                                    Text(tr(lang, "간편 로그인", "Quick sign-in"), style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { selectApiProvider("groq"); showApiSheet = true },
+                                enabled = !anyBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Groq")
+                                    Text(tr(lang, "API 키", "API key"), style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { selectApiProvider("gemini"); showApiSheet = true },
+                                enabled = !anyBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Google Gemini")
+                                    Text(tr(lang, "API 키", "API key"), style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { selectApiProvider("deepseek"); showApiSheet = true },
+                                enabled = !anyBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("DeepSeek")
+                                    Text(tr(lang, "API 키", "API key"), style = MaterialTheme.typography.labelSmall, color = p.textTertiary)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { selectApiProvider("custom"); showApiSheet = true },
+                            enabled = !anyBusy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(tr(lang, "직접 입력 (OpenAI 호환)", "Custom (OpenAI-compatible)")) }
+                        TextButton(
+                            onClick = { selectApiProvider("openrouter"); showApiSheet = true },
+                            enabled = !anyBusy
+                        ) { Text(tr(lang, "OpenRouter API 키 직접 입력", "Enter an OpenRouter API key")) }
+                        if (directBusy && !busy) {
+                            Text(
+                                tr(lang, "브라우저에서 Google 계정 승인을 기다리는 중…", "Waiting for Google approval in the browser…"),
+                                style = MaterialTheme.typography.bodySmall, color = p.textSecondary, textAlign = TextAlign.Center
+                            )
+                        }
+                        Text(
+                            tr(lang, "무료 모델은 제공자 정책에 따라 대화 내용이 학습에 쓰일 수 있습니다. 키는 이 휴대폰에만 암호화 저장됩니다.",
+                                "Free models may use content for training under the provider's policy. Keys stay encrypted on this phone."),
+                            style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(4.dp))
                     }
-                    Text(
-                        tr(lang, "Google 계정으로 OpenRouter에 가입·승인하면 API 키가 자동으로 연결됩니다. 무료 모델은 제공자 정책에 따라 대화 내용이 학습에 쓰일 수 있습니다.",
-                            "Sign in to OpenRouter with Google and approve to connect an API key automatically. Free models may use content for training under the provider's policy."),
-                        style = MaterialTheme.typography.bodySmall, color = p.textTertiary, textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = { showApiSheet = !showApiSheet; showPcConnect = false },
-                        enabled = !anyBusy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(tr(lang, "API 키 직접 입력", "Enter an API key")) }
                     if (showApiSheet) {
                         Spacer(Modifier.height(8.dp))
                         Column(
@@ -548,7 +615,7 @@ fun EngineConnectScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     OutlinedButton(
-                        onClick = { showPcConnect = !showPcConnect; showApiSheet = false },
+                        onClick = { showPcConnect = !showPcConnect; showModelConnect = false; showApiSheet = false },
                         enabled = !anyBusy,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(tr(lang, "내 PC 연결 (Wi-Fi 자동 · QR)", "Connect my PC (Wi-Fi auto · QR)")) }

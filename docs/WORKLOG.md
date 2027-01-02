@@ -479,3 +479,4 @@ Cloudflare API GET settings/deployments로 운영 dominion-cloud v44(<DEPLOY_ID>
 - 실제 Worker 재배포는 하지 않았다(PC/맥DOMINION이 라이브를 쓰는 중). `npm --prefix cloud-relay test` 140/140 통과(기존 130 + `device_relay.test.js` 10).
 
 - 2027-01-02 PC 비서 지속성. desktop의 기존 notebook에 pending_owner_memory 원문 참조를 통해 개인별 목표·결정·압축 요약을 보존한다. 별도 모델 호출 없이 기존 권한과 저장 범위를 유지한다. 정적 검사 통과, 실행 검증은 docs/SKYDIVE-PC-HANDOFF.md 참조.
+- 2027-01-02 PC 비서 대화·초대·공유·결제 제거 이식. 검증 범위는 SKYDIVE-PC-HANDOFF.md 하단 참조.

@@ -81,7 +81,9 @@ pub(crate) fn append(
 ) -> Result<(), String> {
     let id = scope(None, agent);
     match state.store.mutate_record(BOOK, &id, json!({"id":id,"docs":{}}), |book| {
-        let mut revisions = update(book, path, "append", entry, None)?;
+        let old=book["docs"][path]["text"].as_str().unwrap_or("");
+        let next=crate::addons::continuity::merge(old,entry).ok_or("unchanged")?;
+        let mut revisions = update(book, path, "set", &next, None)?;
         for (_, row) in &mut revisions {
             row["sourceMessageId"] = json!(source);
             row["sessionId"] = json!(session);

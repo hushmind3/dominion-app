@@ -58,7 +58,8 @@ test('local model format follows the actual Rust server, not the browser OS',()=
  assert.equal(preferredServerModelFormat('macos','aarch64',macMlx,{available:false}),'mlx')
  assert.equal(preferredServerModelFormat('macos','arm64',macNeedsSetup,{available:false}),'mlx')
  assert.equal(preferredServerModelFormat('macos','aarch64',unavailable,{available:false}),'gguf')
- assert.equal(preferredServerModelFormat('macos','aarch64',macNeedsSetup,{available:true}),'gguf')
+ assert.equal(preferredServerModelFormat('macos','aarch64',unavailable,{available:true}),'gguf')
+ assert.equal(preferredServerModelFormat('macos','aarch64',macNeedsSetup,{available:true}),'mlx')
  assert.equal(preferredServerModelFormat('macos','aarch64',macMlx,{available:true}),'mlx')
 })
 test('model format selection uses runtime capabilities and preserves manual choices',()=>{

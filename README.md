@@ -4,6 +4,18 @@
 
 <p align="center"><img src="docs/images/dominion-architecture.png" alt="DOMINION Architecture — Your AI. Your Choice." width="760" /></p>
 
+> **DOMINION은 사용자가 평생 소유하고 성장시키는 개인 AI 비서 플랫폼입니다.**
+>
+> *DOMINION is a personal AI assistant platform you own and grow for life.*
+>
+> - **Identity** — 비서의 인격과 사용자와의 관계가 유지됩니다.
+> - **Memory** — 대화, 결정, 프로젝트, 경험이 축적되고 정제됩니다.
+> - **Skills** — 실제 업무 경험을 통해 능력이 발전하며 공유·설치할 수 있습니다.
+> - **Harness** — 대화, 협업, 자율 실행, 예약, 작업 복구를 책임집니다.
+> - **Freedom** — 기기, 저장소, 추론 엔진, 모델을 자유롭게 교체할 수 있습니다.
+>
+> *"맥북을 끄고 폰을 켜도, 모델을 바꿔도, 다른 서버로 이전해도 내 AI는 그대로여야 합니다."*
+
 DOMINION의 **출시·검증용 한 세트 저장소**다. PC 본체(`desktop/`, Rust + Tauri, v0.4.8)와 Android 앱(`client/`, Kotlin·Jetpack Compose)이 기본 제품이며, 같은 Wi‑Fi에서 자동 발견(mDNS/NSD)·QR로 직접 연결하고 PC↔PC·폰↔PC 대화·SOUL·기억·스킬·문서를 동기화한다. 집 밖 접속은 사용자가 본인 Tailscale을 선택적으로 사용한다.
 
 > **비용·가입 원칙**: 기본 앱은 클라우드 가입, LiveKit, 유료 음성 서버 없이 동작한다. 기본 음성 입력/읽기는 휴대폰·OS 기본 음성 기능을 쓴다. 루트의 `cloud-relay/`·`phone-bridge/`와 `optional/livekit-voice-agent/`는 **선택 사항**이며, 쓰는 사람이 본인 계정·키·비용으로 직접 배포한다. 저장소 소유자나 프로젝트가 대신 가입·호스팅·비용을 제공하지 않는다.

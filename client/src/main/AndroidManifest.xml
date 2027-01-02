@@ -57,6 +57,7 @@
 
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <uses-native-library android:name="libQnnHtp.so" android:required="false" />
         <uses-native-library android:name="libQnnSystem.so" android:required="false" />
         <uses-native-library android:name="libQnnHtpV79Stub.so" android:required="false" />

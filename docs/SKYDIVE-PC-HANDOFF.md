@@ -94,3 +94,4 @@
 - 2027-01-02 진행(비서 체계 1/3): PC `/v1/pc/sync` 응답에 `agents`(활성 비서/페르소나: id·name·description·color·avatarUrl·aliases·role·model·persona) 추가 — branch1·desktop 반영·테스트 8/8. 폰이 이 목록으로 프리셋을 대체하는 클라이언트 작업, 젤리/유료 요소 제거(2), 비서/스킬 공유·설치(3)는 다음 작업.
 - 2027-01-02: 웹 i18n의 `agents.create`/`agents.new` 메뉴명을 "AI 비서 추가"(Add AI assistant)로 변경. **미완**: 폰이 PC `agents` 목록(persona·avatarUrl·color)을 받아 프리셋을 대체하고 PC 아바타 아이콘을 그대로 표시하는 클라이언트 구현, 젤리/유료 요소 제거(2), 공유·설치(3).
 - **세션 생성 금지 규칙**: 채팅창 종료·비서 전환·재접속 시 새 세션을 만들지 않는다. 사이드 대화는 `(상위 대화, 비서)`당 지속 세션(`side-<hash>`)을 열고 닫아도 같은 세션을 다시 연다. 새 세션은 사용자가 명시적으로 새 대화를 요청할 때만. 폰 클라이언트의 비서/사이드 대화 구현도 이 규칙을 따른다.
+- **지속성 요구**: 세션 종료·전환·재시작·비서 변경에도 대화·진행 작업·결정이 반드시 이어진다. 장기기억 압축 요약과 자동 메모리 저장(notebook MEMORY/GOALS/LEARNING/PROJECT/DECISIONS/TASKS + memory)을 통해 다음 세션/비서가 맥락을 이어받도록 PC부터 구현한다(수동 저장 의존 금지).

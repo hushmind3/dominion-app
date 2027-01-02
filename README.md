@@ -1,6 +1,6 @@
 # DOMINION
 
-[![첫선 Verified Debut](https://cheotseon.com/expo/verified/entry-my82u2cf-023e0.svg)](https://cheotseon.com/expo/cert/CS-R1-E1408) [![선봄 출품작 · Exhibited on SEONBOM](https://seonbom.com/badge/personal-ai-assistant-invite-c-br3hy.svg)](https://seonbom.com/b/personal-ai-assistant-invite-c-br3hy?f=badge)
+[![첫선 Verified Debut](https://cheotseon.com/expo/verified/entry-my82u2cf-023e0.svg)](https://cheotseon.com/expo/cert/CS-R1-E1408)
 
 <p align="center"><img src="docs/images/dominion-architecture.png" alt="DOMINION Architecture — Your AI. Your Choice." width="760" /></p>
 
@@ -78,3 +78,8 @@ DOMINION은 **로컬 LLM**과 **내 API 키(BYOK)** 를 골라 쓰는 개인 AI 
 구현·빌드·실제 실행·배포·실기기 검증을 구별한다. 최신 결과는 HANDOFF.md에서 확인한다. 모든 기능의 상용 동작이 검증된 상태라는 뜻은 아니다.
 
 과거 문서는 Git 고정 버전에서 확인할 수 있다. 원래 요구를 삭제하지 않고 현재 유효한 기술 구조만 유지한다.
+
+---
+
+<sub>관련 프로젝트(초대코드 포털 · dominionai.kr):</sub><br/>
+[![선봄 출품작 · Exhibited on SEONBOM](https://seonbom.com/badge/personal-ai-assistant-invite-c-br3hy.svg)](https://seonbom.com/b/personal-ai-assistant-invite-c-br3hy?f=badge)

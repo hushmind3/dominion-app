@@ -16,6 +16,7 @@ import {t,useLocale,type LocaleKey} from '../i18n'
 import {ExtensionsPage,type ExtensionTab} from './Extensions'
 import {ModelHub} from './Models'
 import {ConnectedAccounts} from '../components/ConnectedAccounts'
+import {InferenceEngines} from '../components/InferenceEngines'
 import {
  type ChannelEntry,type ChannelBinding,type ChannelDraft,channelsByKind,
  visibleChannelCatalog,channelDraftMissing,channelStatusTone,
@@ -332,7 +333,7 @@ export function ConnectionsPage({kind,embedded=false}:{kind?:string;embedded?:bo
     <Icon size={15}/>{label}
    </Button>)}
   </nav>}
- {section==='ai'&&<ModelHub embedded/>}
+ {section==='ai'&&<div className="grid gap-4"><InferenceEngines/><ModelHub embedded/></div>}
  {section==='quick-connect'&&<div className="space-y-4">
   <div>
    <h2 className="m-0 text-ui-subtitle font-bold text-ink">{english?'Accounts':'계정 연결'}</h2>

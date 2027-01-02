@@ -272,10 +272,10 @@ class CloudAccountRepository(
 
     /** True when plain phone text should run directly on the paired PC harness. */
     fun pcDirectEligible(): Boolean =
-        engineConnection.current() != null && (localMode() || hybridEnabled())
+        engineConnection.current() != null && (localMode() || hybridEnabled()) && !localModelActive()
 
     /** True when there is no Cloud fallback, so PC unreachable must stay queued. */
-    fun pcDirectRequired(): Boolean = localMode() && engineConnection.current() != null
+    fun pcDirectRequired(): Boolean = localMode() && engineConnection.current() != null && !localModelActive()
 
     /** One clean user turn on the paired PC harness in a shared PC session. */
     suspend fun pcTurn(sessionId: String, text: String, identity: String?): CloudCompletion {
@@ -330,9 +330,8 @@ class CloudAccountRepository(
 
     /** Optional phone-only provider (OpenRouter/Groq/Gemini/custom) with the user's own key. */
     fun directConfigured():Boolean=cloudSession()==null&&engineStore.load()==null&&directStore.load()!=null
-    /** Downloaded on-device model (LiteRT-LM) is active for phone-only use. */
-    fun localModelActive():Boolean=cloudSession()==null&&engineStore.load()==null&&
-        com.dominion.mobile.data.local.LocalModelStore.selected(appContext)!=null
+    /** Downloaded on-device model (LiteRT-LM) is explicitly selected by the user. */
+    fun localModelActive():Boolean=com.dominion.mobile.data.local.LocalModelStore.selected(appContext)!=null
     private fun directMode():Boolean=directConfigured()
     fun directInfo():DirectAiConfig?=directStore.load()
     fun directAccountId():String{
@@ -640,14 +639,14 @@ class CloudAccountRepository(
             val imagePayloads=images?.takeIf{it.isNotEmpty()}
             val identityPayload=identity?.takeIf{it.isNotBlank()}
             val sessionPayload=sessionId?.takeIf{PC_SESSION_ID.matches(it)}
-            if(localMode()){
-                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload,session_id=sessionPayload).validated()
-                return@withContext engineConnection.complete(request).verified(request.model)
-            }
             if(localModelActive()){
                 val local=requireNotNull(com.dominion.mobile.data.local.LocalModelStore.selected(appContext))
                 val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload).validated()
                 return@withContext com.dominion.mobile.data.local.LocalLlmEngine.complete(appContext,local,request)
+            }
+            if(localMode()){
+                val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload,session_id=sessionPayload).validated()
+                return@withContext engineConnection.complete(request).verified(request.model)
             }
             if(directMode()){
                 val request=CloudCompletionRequest("dominion/free-auto",messages,max_tokens=maxTokens,native_tools=nativeTools,images=imagePayloads,identity=identityPayload).validated()

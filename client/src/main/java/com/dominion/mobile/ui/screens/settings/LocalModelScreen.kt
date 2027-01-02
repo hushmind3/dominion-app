@@ -90,8 +90,8 @@ fun LocalModelScreen(onBack: () -> Unit) {
             Text(
                 tr(
                     lang,
-                    "인터넷 없이 이 휴대폰에서 도는 AI 모델입니다. 한 번 내려받으면 비행기 모드에서도 대화할 수 있고, SOUL과 기억은 그대로 주입됩니다. PC가 연결돼 있으면 PC를 먼저 쓰고, PC·클라우드가 없을 때 이 모델을 사용합니다.",
-                    "AI models that run on this phone without the internet. Download once and chat in airplane mode; SOUL and memories are still injected. A paired PC is used first; the on-device model is used when there is no PC or cloud account."
+                    "인터넷 없이 이 휴대폰에서 도는 AI 모델입니다. 한 번 내려받으면 비행기 모드에서도 대화할 수 있고, SOUL과 기억은 그대로 주입됩니다. 기기 내 모델이 선택돼 있으면 PC·직접 API·클라우드보다 먼저 이 모델로 답합니다.",
+                    "AI models that run on this phone without the internet. Download once and chat in airplane mode; SOUL and memories are still injected. When an on-device model is selected, it answers before a paired PC, a direct API key or the cloud."
                 ),
                 color = p.textSecondary, style = androidx.compose.material3.MaterialTheme.typography.bodySmall
             )
@@ -227,7 +227,7 @@ fun LocalModelScreen(onBack: () -> Unit) {
             }
             if (selected != null) {
                 Text(
-                    tr(lang, "기기 내 모델이 선택되어 있습니다. 직접 API 키보다 우선 사용되며, PC가 연결되면 PC가 우선입니다.", "An on-device model is selected. It is used before a direct API key; a paired PC still comes first."),
+                    tr(lang, "기기 내 모델이 선택되어 있습니다. PC·직접 API 키·클라우드보다 우선 사용됩니다.", "An on-device model is selected. It is used before a paired PC, a direct API key and the cloud."),
                     color = p.textTertiary, style = androidx.compose.material3.MaterialTheme.typography.labelSmall
                 )
             }

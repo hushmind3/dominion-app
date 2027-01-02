@@ -12,8 +12,7 @@ import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.LogSeverity
-import com.google.ai.edge.litertlm.Message
-import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Contents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -236,9 +235,9 @@ object LocalLlmEngine {
     private fun openEngine(context: Context, spec: LocalModelSpec, file: File): Engine {
         val cacheDir = File(context.cacheDir, "litertlm").apply { mkdirs() }.absolutePath
         val desired = when (spec.backend) {
-            "gpu" -> Backend.GPU
-            "npu" -> Backend.NPU
-            else -> Backend.CPU
+            "gpu" -> Backend.GPU()
+            "npu" -> Backend.NPU(context.applicationInfo.nativeLibraryDir)
+            else -> Backend.CPU()
         }
         fun create(backend: Backend): Engine = Engine(
             EngineConfig(
@@ -250,9 +249,10 @@ object LocalLlmEngine {
         return try {
             create(desired)
         } catch (error: Throwable) {
+            android.util.Log.w("DominionLocalLlm", "backend ${spec.backend} init failed, falling back to CPU", error)
             if (spec.backend == "cpu") throw error
             // GPU/NPU libraries vary by vendor; CPU always works on arm64.
-            create(Backend.CPU)
+            create(Backend.CPU())
         }
     }
 
@@ -285,20 +285,20 @@ object LocalLlmEngine {
                 if (loadedId != spec.id || engine == null) {
                     runCatching { engine?.close() }
                     engine = null
-                    if (loadedId == null) runCatching { Engine.setNativeMinLogServerity(LogSeverity.ERROR) }
+                    if (loadedId == null) runCatching { Engine.setNativeMinLogSeverity(LogSeverity.ERROR) }
                     engine = openEngine(context, spec, file)
                     loadedId = spec.id
                 }
                 val active = engine ?: throw EngineRequestException(0, "local_model_unavailable")
                 val prompt = buildPrompt(request)
                 val conversation = active.createConversation(
-                    ConversationConfig(
-                        systemMessage = request.identity?.takeIf { it.isNotBlank() }?.let { Message.of(it) }
+                    com.google.ai.edge.litertlm.ConversationConfig(
+                        systemInstruction = request.identity?.takeIf { it.isNotBlank() }?.let { Contents.of(it) }
                     )
                 )
                 val reply = conversation.use { session ->
-                    val message = session.sendMessage(Message.of(prompt))
-                    message.contents.mapNotNull { (it as? Content.Text)?.text }.joinToString("").trim()
+                    val message = session.sendMessage(prompt)
+                    message.contents.contents.mapNotNull { (it as? Content.Text)?.text }.joinToString("").trim()
                 }
                 if (reply.isEmpty()) throw EngineRequestException(0, "local_model_empty")
                 CloudCompletion(spec.id, reply.take(16000))
@@ -313,6 +313,7 @@ object LocalLlmEngine {
                 throw EngineRequestException(0, "local_model_memory")
             } catch (error: Throwable) {
                 if (error is Error) throw error
+                android.util.Log.e("DominionLocalLlm", "on-device inference failed", error)
                 throw EngineRequestException(0, "local_model_error")
             }
         }

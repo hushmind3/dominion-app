@@ -23,6 +23,7 @@
 - **집 밖 Tailscale 자동 폴백**: 페어링 mDNS TXT에 Tailscale Serve 주소를 함께 광고하고, 폰은 LAN 페어링 시 ts.net 주소를 `fallbackOrigin`으로 암호화 저장합니다. PC에 닿지 않으면 완료·상태 확인·신원 문서·대화 목록/메시지·해제가 다른 주소로 자동 폴백합니다.
 - **모바일 첫 화면 3버튼 · 동등한 AI 선택**: `AI 모델 연결 / 내 PC 연결 (Wi-Fi 자동 · QR) / 건너뛰기`. `AI 모델 연결` 안에서 OpenRouter(작은 `간편 로그인` 배지)·Groq·Google Gemini·DeepSeek·직접 입력(OpenAI 호환)을 같은 크기 카드로 제공합니다. 키는 휴대폰에만 암호화 저장되며, PC 연결 시에는 PC 키로 PC 엔진이 대신 호출합니다.
 - **같은 Wi-Fi 자동 페어링 · PC 대화 연속성 · 오프라인 큐**: PC가 `_dominion._tcp`로 페어링 코드를 광고하면 폰이 자동 발견해 승인 후 연결합니다. PC 대화는 `PC 대화` 폴더에 모아 폰에서 이어서 쓰고, 연결이 끊긴 동안 보낸 메시지는 PC 전용 실패일 때만 큐에 저장해 재연결 시 자동 재전송합니다. SOUL/USER/MEMORY/SKILLS/DOCS 문서가 폰으로 동기화됩니다.
+- **안드로이드 온디바이스 로컬 모델 (오프라인)**: `설정 > 기기 내 로컬 모델`과 첫 화면 `AI 모델 연결`에서 **Gemma 4 E2B/E4B `.litertlm`을 휴대폰에 내려받아 인터넷 없이 실행**합니다. LiteRT-LM으로 CPU·GPU 백엔드를 지원하고, 모델 목록은 **범용(CPU) / GPU 최적화 / NPU 전용** 카테고리로 나뉩니다. NPU 모델은 칩별 전용(Tensor G5/G6, Qualcomm QCS8275)이라 기기 SoC와 맞는 것만 활성화하고, 맞는 NPU 모델이 없으면 이유를 표시합니다(SM8750인 Galaxy S25에서는 범용·GPU 모델 사용). 다운로드는 이어받기·진행률·취소를 지원하고, 선택한 기기 내 모델은 PC·직접 API 키·클라우드보다 먼저 응답하며 SOUL·기억 문서를 그대로 주입합니다. 테스트 기기(Galaxy S25, SM8750)에서 Gemma 4 E2B(2.5GB) 다운로드 후 **비행기 모드에서 실제 답변 생성** 확인.
 - **DOMINION Cloud · LiveKit 선택화**: 기본은 PC + 폰 내장 음성이며, Cloud 로그인과 LiveKit 통화는 설정된 경우에만 노출됩니다.
 
 ## 검증 상태 (2027-01-02)
@@ -34,7 +35,9 @@
 | branch1 web `tsc --noEmit`, Vite build, connections-ui + frontend-standards 19개, `test:frontend-fast` 42개 | 통과 |
 | desktop web `tsc --noEmit`, Vite build, connections-ui + frontend-standards 17개, `test:frontend-fast` 42개 | 통과 |
 | live 4317에서 추론 엔진 패널 확인 | Apple M5 · macOS 27.3 감지, Splash 1.9.3 설치됨 추천, oMLX·Rapid-MLX·MLX 설치 버튼 표시 |
-| Android `:client:testDebugUnitTest :client:assembleDebug` (versionName 1.0.2 / versionCode 3) | 통과, debug APK sha256 `9008289076419ca9a2da7ac2c7b221d0e852a4d7857612a69e48f490f105e07d` |
+| Android `:client:testDebugUnitTest :client:assembleDebug` (versionName 1.0.2 / versionCode 3) | 통과, debug APK sha256 `6edb21f9d9350796b0124dfaf06b3ab4573a85d9b1424d678484b3d26df7a113` |
+| Galaxy S25(SM8750) 실기기: Gemma 4 E2B 2.48GB 다운로드·선택, 비행기 모드에서 LiteRT-LM 0.21.0으로 실제 응답 생성 | 통과(기본 SOUL 주입 확인) |
+| NPU 카테고리 | SM8750용 공개 NPU 모델 없음 안내·타 기기(Tensor G5/G6, QCS8275) 전용 모델 비활성 표시 확인 |
 | `check-release-contract.mjs`, `check-runtime-architecture.mjs`, `package-dmg.test.mjs` | 통과 |
 | 실제 macOS 화면 클릭·타이핑 | 미실행(권한 확인·캡처 PNG·로컬 Chrome 제어 테스트만 통과) |
 | 실제 외부 사이트 로그인 전체 흐름 | 미검증(로컬 브라우저 제어·사이트 금고 단위 테스트 통과) |
@@ -46,5 +49,6 @@
 
 1. oMLX·Rapid-MLX 자동 설치를 실제로 실행해 설치 후 감지·실행 연결 확인.
 2. oMLX/Splash/Rapid-MLX/Strata로 받은 모델을 DOMINION 채팅에 바로 연결하는 런처 통합(현재는 엔진 감지·설치 + OpenAI 호환 직접 연결).
+- 안드로이드: 실제 기기 NPU(SM8750 등)용 LiteRT-LM NPU 모델이 공개되면 카탈로그에 추가하고 NPU 백엔드 실기기 검증 필요.
 3. Windows·Linux 실기기에서 winget/install.sh 자동 설치와 앱 업데이트 확인 검증.
 4. 설치 파일 코드 서명/공증과 Windows 설치본 실기기 확인.

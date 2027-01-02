@@ -54,17 +54,26 @@ object DocsSync {
         val result = engine.syncDocs(cursor, lamport, outgoing) ?: return@withContext false
         var nextLamport = maxOf(lamport, result.lamport)
         val merged = current.toMutableMap()
+        var soulReset = false
         DOCS.forEach { doc ->
             val remote = result.docs[doc]?.replace("\r\n", "\n")?.trim().orEmpty()
-            if (remote.isNotEmpty()) {
+            if (doc == "soul" && remote.isEmpty()) {
+                // PC instructions are authoritative even when cleared; restore
+                // the built-in persona and record the local default in baseline.
+                if ((current["soul"] ?: "").isNotEmpty()) {
+                    LocalIdentityDocs.applyCanonical(app, "soul", "")
+                    soulReset = true
+                }
+            } else if (remote.isNotEmpty()) {
                 if (remote != (current[doc] ?: "")) {
                     LocalIdentityDocs.applyCanonical(app, doc, remote)
                 }
                 merged[doc] = remote
             }
-            // A blank head means the PC has no source yet: keep the phone value
-            // as baseline so pre-existing defaults are not pushed as edits.
+            // A blank head for other docs means the PC has no source yet: keep
+            // the phone value as baseline so defaults are not pushed as edits.
         }
+        if (soulReset) merged["soul"] = LocalIdentityDocs.canonicalDocs(app)["soul"] ?: ""
         val baselineJson = JsonObject().apply {
             DOCS.forEach { doc -> addProperty(doc, merged[doc] ?: "") }
         }

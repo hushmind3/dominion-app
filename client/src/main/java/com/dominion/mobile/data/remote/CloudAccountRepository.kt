@@ -257,6 +257,19 @@ class CloudAccountRepository(
 
     private var identitySyncCheckedAt = 0L
 
+    /** Pull opt-in end-to-end encrypted API keys from the paired PC. */
+    suspend fun syncKeysFromEngine(): com.dominion.mobile.data.remote.engine.KeySyncState? =
+        com.dominion.mobile.data.remote.engine.KeySync.sync(appContext, engineConnection)
+
+    fun keySyncState(): com.dominion.mobile.data.remote.engine.KeySyncState =
+        com.dominion.mobile.data.remote.engine.KeySync.load(appContext)
+
+    /** Stores the owner-entered recovery key; returns normalized hex or null. */
+    fun enableKeySync(recoveryKey: String): String? =
+        com.dominion.mobile.data.remote.engine.KeySync.enable(appContext, recoveryKey)
+
+    fun disableKeySync() = com.dominion.mobile.data.remote.engine.KeySync.disable(appContext)
+
     /** Bidirectional structured-memory sync with the paired PC (null when offline). */
     suspend fun syncMemoriesFromEngine(
         memories: List<com.dominion.mobile.data.model.MemoryItem>,

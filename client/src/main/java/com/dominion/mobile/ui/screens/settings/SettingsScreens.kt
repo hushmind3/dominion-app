@@ -197,6 +197,13 @@ fun SettingsScreen(
                     leading = { GlyphIcon(Glyph.GLOBE, p.textPrimary, size = 18.dp) },
                     onClick = { onNavigate(Routes.ENGINE_CONNECT) }
                 )
+                            Hairline()
+                SettingsRow(
+                    title = tr(lang, "API 키 암호화 동기화", "Encrypted API key sync"),
+                    subtitle = tr(lang, "PC의 AI 서비스 키를 암호화해 가져오기", "Import PC AI provider keys encrypted"),
+                    leading = { GlyphIcon(Glyph.LOCK, p.textPrimary, size = 18.dp) },
+                    onClick = { onNavigate(Routes.KEY_SYNC) }
+                )
             }
 
             SectionLabel(tr(lang, "앱", "App"), Modifier.padding(horizontal = 20.dp, vertical = 8.dp))

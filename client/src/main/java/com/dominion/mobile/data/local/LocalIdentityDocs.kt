@@ -136,10 +136,23 @@ object LocalIdentityDocs {
         )
     }
 
+    private fun defaultCanonical(name: String): String {
+        val text = (defaults[name] ?: "").replace("\r\n", "\n")
+        if (name != SOUL) return text.trim()
+        val lines = text.lines()
+        val body = if (lines.firstOrNull()?.trim()?.startsWith("# SOUL") == true) lines.drop(1) else lines
+        return body.joinToString("\n").trim()
+    }
+
     /** Applies a merged canonical value from the PC op-log to the local file. */
     @Synchronized
     fun applyCanonical(context: Context, doc: String, value: String): Boolean {
         val clean = value.replace("\r\n", "\n").trim()
+        if (doc == "soul" && clean.isEmpty()) {
+            // PC cleared its owner instructions: restore the built-in persona.
+            if ((canonicalDocs(context)["soul"] ?: "") == defaultCanonical(SOUL)) return false
+            return save(context, SOUL, defaults[SOUL] ?: "")
+        }
         if (clean.isEmpty()) return false
         return when (doc) {
             "soul" -> syncSoulFromPc(context, clean)

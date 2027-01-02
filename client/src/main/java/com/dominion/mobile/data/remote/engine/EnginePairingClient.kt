@@ -36,6 +36,17 @@ internal interface EngineHttpTransport {
         readTimeoutMs: Long,
         maxBytes: Int
     ): EngineHttpResponse
+
+    /** Sends one request through the self-hosted relay envelope. */
+    suspend fun executeRelay(
+        relay: EngineRelayConfig,
+        method: String,
+        path: String,
+        headers: Map<String, String>,
+        body: String?,
+        readTimeoutMs: Long,
+        maxBytes: Int
+    ): EngineHttpResponse = throw IOException("relay_unsupported")
 }
 
 /**
@@ -106,6 +117,65 @@ internal class OkHttpEngineTransport : EngineHttpTransport {
             EngineHttpResponse(response.code, output.toString("UTF-8"))
         }
     }
+
+    override suspend fun executeRelay(
+        relay: EngineRelayConfig,
+        method: String,
+        path: String,
+        headers: Map<String, String>,
+        body: String?,
+        readTimeoutMs: Long,
+        maxBytes: Int
+    ): EngineHttpResponse = withContext(Dispatchers.IO) {
+        val forwarded = JsonObject()
+        headers.forEach { (name, value) ->
+            if (name.equals("Accept", true) || name.equals("Content-Type", true) || name.equals("Authorization", true)) {
+                forwarded.addProperty(name, value)
+            }
+        }
+        val envelope = JsonObject().apply {
+            addProperty("method", method)
+            addProperty("path", path)
+            add("headers", forwarded)
+            addProperty("body", body ?: "")
+            addProperty("timeoutMs", readTimeoutMs)
+        }
+        val builder = Request.Builder()
+            .url(relay.url + "/relay/" + relay.room + "/request")
+            .header("X-Relay-Secret", relay.secret)
+            .post(envelope.toString().toRequestBody(JSON_MEDIA_TYPE))
+        if (relay.token.isNotBlank()) builder.header("X-Relay-Token", relay.token)
+        val readSeconds = (readTimeoutMs / 1000 + 15).coerceAtLeast(20)
+        val client = baseClient.newBuilder()
+            .readTimeout(readSeconds, TimeUnit.SECONDS)
+            .callTimeout(readSeconds + 10, TimeUnit.SECONDS)
+            .build()
+        val result = try {
+            client.newCall(builder.build()).execute()
+        } catch (failure: IOException) {
+            throw IOException("relay_unreachable", failure)
+        }
+        result.use { response ->
+            val limit = maxBytes * 2 + 64 * 1024
+            val output = java.io.ByteArrayOutputStream()
+            response.body?.byteStream()?.use { input ->
+                val chunk = ByteArray(8192)
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read < 0) break
+                    if (output.size() + read > limit) throw IOException("response_too_large")
+                    output.write(chunk, 0, read)
+                }
+            }
+            if (response.code != 200) throw IOException("relay_http_${response.code}")
+            val root = runCatching { JsonParser.parseString(output.toString("UTF-8")) }.getOrNull()
+            val obj = root?.takeIf { it.isJsonObject }?.asJsonObject ?: throw IOException("relay_invalid_response")
+            val status = obj.get("status")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+                ?: throw IOException("relay_invalid_response")
+            val text = obj.get("body")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString ?: ""
+            EngineHttpResponse(status, text)
+        }
+    }
 }
 
 class EnginePairingClient internal constructor(
@@ -121,13 +191,18 @@ class EnginePairingClient internal constructor(
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
         readTimeoutMs: Long = CONTROL_READ_MS,
-        maxBytes: Int = JSON_LIMIT
+        maxBytes: Int = JSON_LIMIT,
+        relaySession: EngineSession? = null
     ): EngineHttpResponse {
         val all = linkedMapOf<String, String>()
         all["Accept"] = "application/json"
         if (body != null) all["Content-Type"] = "application/json; charset=utf-8"
         if (token != null) all["Authorization"] = "Bearer $token"
         all.putAll(headers)
+        val relay = relaySession?.takeIf { it.relayRoute }?.relay
+        if (relay != null) {
+            return transport.executeRelay(relay, method, path, all, body, readTimeoutMs, maxBytes)
+        }
         return transport.execute(method, origin + path, all, body, readTimeoutMs, maxBytes)
     }
 
@@ -174,12 +249,13 @@ class EnginePairingClient internal constructor(
         origin: String,
         token: String? = null,
         lanEnabled: Boolean = false,
-        allowCustomHttps: Boolean = false
+        allowCustomHttps: Boolean = false,
+        relaySession: EngineSession? = null
     ): EngineHealth {
         val base = EngineUrlPolicy.normalize(origin, lanEnabled, allowCustomHttps)
         require(base == origin) { "invalid_origin" }
         if (token != null) require(EngineSession.validToken(token)) { "invalid_token" }
-        val response = send("GET", base, "/api/health", token = token)
+        val response = send("GET", base, "/api/health", token = token, relaySession = relaySession)
         if (response.code == 401) {
             val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
             throw EngineRequestException(401, code)
@@ -267,7 +343,7 @@ class EnginePairingClient internal constructor(
         require(EngineSession.validToken(session.token)) { "invalid_token" }
         val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
         require(base == session.origin) { "invalid_origin" }
-        val response = send("POST", base, "/api/pair/revoke", token = session.token, body = "{}")
+        val response = send("POST", base, "/api/pair/revoke", token = session.token, body = "{}", relaySession = session)
         if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
         val status = parseObject(response.body).string("status")
         if (status != "revoked") throw EngineRequestException(200, "invalid_response")
@@ -278,7 +354,7 @@ class EnginePairingClient internal constructor(
         require(EngineSession.validToken(session.token)) { "invalid_token" }
         val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
         require(base == session.origin) { "invalid_origin" }
-        val response = send("GET", base, "/v1/identity", token = session.token, maxBytes = 256 * 1024)
+        val response = send("GET", base, "/v1/identity", token = session.token, maxBytes = 256 * 1024, relaySession = session)
         if (response.code == 401) {
             val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
             throw EngineRequestException(401, code)
@@ -286,13 +362,15 @@ class EnginePairingClient internal constructor(
         if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
         val obj = parseObject(response.body)
         fun text(key: String) = obj.string(key)?.takeIf { it.isNotBlank() } ?: ""
+        val relay = parseRelay(obj.get("relay"))
         return EngineIdentityDocs(
             soul = text("soul"),
             user = text("user"),
             memory = text("memory"),
             skills = text("skills"),
             docs = text("docs"),
-            updatedAt = text("updatedAt")
+            updatedAt = text("updatedAt"),
+            relay = relay
         )
     }
 
@@ -323,7 +401,7 @@ class EnginePairingClient internal constructor(
         }
         val response = send(
             "POST", base, "/v1/pc/sync", token = session.token,
-            body = payload.toString(), maxBytes = 512 * 1024
+            body = payload.toString(), maxBytes = 512 * 1024, relaySession = session
         )
         if (response.code == 401) {
             val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
@@ -350,7 +428,18 @@ class EnginePairingClient internal constructor(
             val opId = obj.string("opId") ?: return@forEach
             remoteOps.add(EngineSyncOp(doc, value, opLamport, opId, obj.string("updatedAt") ?: ""))
         }
-        return EngineSyncResult(nextCursor, nextLamport, hasMore, docs, remoteOps)
+        val relay = parseRelay(root.get("relay"))
+        return EngineSyncResult(nextCursor, nextLamport, hasMore, docs, remoteOps, relay)
+    }
+
+    private fun parseRelay(element: com.google.gson.JsonElement?): EngineRelayConfig? {
+        val obj = element?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        return EngineRelayConfig(
+            url = obj.string("url") ?: "",
+            room = obj.string("room") ?: "",
+            secret = obj.string("secret") ?: "",
+            token = obj.string("token") ?: ""
+        ).validatedOrNull()
     }
 
     /** Bidirectional structured memory sync: push local edits/deletes, pull merged live items. */
@@ -380,7 +469,8 @@ class EnginePairingClient internal constructor(
         }
         val response = send(
             "POST", base, "/v1/pc/memories/sync", token = session.token,
-            body = payload.toString(), maxBytes = 2 * 1024 * 1024, readTimeoutMs = 30_000L
+            body = payload.toString(), maxBytes = 2 * 1024 * 1024, readTimeoutMs = 30_000L,
+            relaySession = session
         )
         if (response.code == 401) {
             val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
@@ -412,6 +502,41 @@ class EnginePairingClient internal constructor(
         return EngineMemorySyncResult(nextLamport, remoteItems, deleted)
     }
 
+    /** Pull end-to-end encrypted API-key items from the paired PC. */
+    suspend fun syncKeys(session: EngineSession): EngineKeySyncResult {
+        require(EngineSession.validToken(session.token)) { "invalid_token" }
+        val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
+        require(base == session.origin) { "invalid_origin" }
+        val response = send(
+            "POST", base, "/v1/pc/keys/sync", token = session.token,
+            body = "{}", maxBytes = 512 * 1024, readTimeoutMs = 30_000L, relaySession = session
+        )
+        if (response.code == 401) {
+            val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
+            throw EngineRequestException(401, code)
+        }
+        if (response.code != 200) throw EngineRequestException(response.code, errorCode(response))
+        val root = parseObject(response.body)
+        val enabled = root.get("enabled")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false
+        if (!enabled) return EngineKeySyncResult(false, "", emptyList())
+        val check = root.string("check") ?: throw EngineRequestException(200, "invalid_response")
+        val remote = ArrayList<EngineKeyItem>()
+        root.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { element ->
+            val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val id = obj.string("id") ?: return@forEach
+            val ciphertext = obj.string("ciphertext") ?: return@forEach
+            remote.add(
+                EngineKeyItem(
+                    id = id,
+                    ciphertext = ciphertext,
+                    lamport = obj.long("lamport") ?: 0L,
+                    updatedAt = obj.string("updatedAt") ?: ""
+                )
+            )
+        }
+        return EngineKeySyncResult(true, check, remote)
+    }
+
     /** Compatibility wrapper for callers that only need the PC SOUL. */
     suspend fun identitySoul(session: EngineSession): String = identityDocs(session).soul
 
@@ -420,7 +545,7 @@ class EnginePairingClient internal constructor(
         require(EngineSession.validToken(session.token)) { "invalid_token" }
         val base = EngineUrlPolicy.normalizeForTier(session.origin, session.tier)
         require(base == session.origin) { "invalid_origin" }
-        val response = send("GET", base, "/v1/pc/conversations", token = session.token, maxBytes = 512 * 1024)
+        val response = send("GET", base, "/v1/pc/conversations", token = session.token, maxBytes = 512 * 1024, relaySession = session)
         if (response.code == 401) {
             val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
             throw EngineRequestException(401, code)
@@ -453,7 +578,8 @@ class EnginePairingClient internal constructor(
             base,
             "/v1/pc/conversations/$sessionId/messages",
             token = session.token,
-            maxBytes = 512 * 1024
+            maxBytes = 512 * 1024,
+            relaySession = session
         )
         if (response.code == 401) {
             val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"
@@ -489,7 +615,8 @@ class EnginePairingClient internal constructor(
             token = session.token,
             body = gson.toJson(validated),
             readTimeoutMs = INFERENCE_READ_MS,
-            maxBytes = COMPLETION_LIMIT
+            maxBytes = COMPLETION_LIMIT,
+            relaySession = session
         )
         if (response.code == 401) {
             val code = errorCode(response).takeIf { it == "revoked" } ?: "unauthorized"

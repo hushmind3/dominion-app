@@ -275,10 +275,27 @@ class EngineConnectionRepository(
         } catch (error: EngineRequestException) {
             throw error
         } catch (error: IOException) {
-            val alternate = session.alternate() ?: throw error
-            val result = block(alternate)
-            persistActive(alternate)
-            result
+            var last = error
+            val alternate = session.alternate()
+            if (alternate != null) {
+                try {
+                    val result = block(alternate)
+                    persistActive(alternate)
+                    return result
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (request: EngineRequestException) {
+                    throw request
+                } catch (retry: IOException) {
+                    last = retry
+                }
+            }
+            // Off-LAN and without Tailscale: use the self-hosted relay learned
+            // from the PC's /v1/identity response.
+            if (session.relay != null) {
+                return block(session.copy(relayRoute = true))
+            }
+            throw last
         }
     }
 
@@ -304,15 +321,40 @@ class EngineConnectionRepository(
             } catch (error: EngineRequestException) {
                 throw error
             } catch (error: IOException) {
-                val alternate = session.alternate() ?: throw error
-                val reachable = client.health(
-                    alternate.origin,
-                    alternate.token,
-                    lanEnabled = alternate.tier == "lan",
-                    allowCustomHttps = alternate.tier == "https"
-                )
-                persistActive(alternate)
-                reachable
+                val alternate = session.alternate()
+                if (alternate != null) {
+                    try {
+                        val reachable = client.health(
+                            alternate.origin,
+                            alternate.token,
+                            lanEnabled = alternate.tier == "lan",
+                            allowCustomHttps = alternate.tier == "https"
+                        )
+                        persistActive(alternate)
+                        reachable
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (request: EngineRequestException) {
+                        throw request
+                    } catch (retry: IOException) {
+                        if (session.relay == null) throw retry
+                        client.health(
+                            session.origin, session.token,
+                            lanEnabled = session.tier == "lan",
+                            allowCustomHttps = session.tier == "https",
+                            relaySession = session.copy(relayRoute = true)
+                        )
+                    }
+                } else if (session.relay != null) {
+                    client.health(
+                        session.origin, session.token,
+                        lanEnabled = session.tier == "lan",
+                        allowCustomHttps = session.tier == "https",
+                        relaySession = session.copy(relayRoute = true)
+                    )
+                } else {
+                    throw error
+                }
             }
             if (!health.authenticated) throw EngineRequestException(401, "unauthorized")
             if (_state.value !is EngineUiState.Connected) _state.value = connected(session)
@@ -339,7 +381,9 @@ class EngineConnectionRepository(
     suspend fun identityDocs(): EngineIdentityDocs? {
         val session = current() ?: return null
         return try {
-            withFailover(session) { client.identityDocs(it) }
+            val docs = withFailover(session) { client.identityDocs(it) }
+            updateRelayConfig(docs.relay)
+            docs
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -347,11 +391,20 @@ class EngineConnectionRepository(
         }
     }
 
+    /** Stores or clears the PC-advertised relay config on the paired session. */
+    private fun updateRelayConfig(relay: EngineRelayConfig?) {
+        val stored = runCatching { storage.load() }.getOrNull() ?: return
+        if (stored.relay == relay) return
+        runCatching { storage.save(stored.copy(relay = relay, relayRoute = false).validated()) }
+    }
+
     /** Best-effort bidirectional document sync; null keeps local state and cursor. */
     suspend fun syncDocs(cursor: Long, lamport: Long, ops: List<EngineSyncOp>): EngineSyncResult? {
         val session = current() ?: return null
         return try {
-            withFailover(session) { client.syncDocs(it, cursor, lamport, ops) }
+            val result = withFailover(session) { client.syncDocs(it, cursor, lamport, ops) }
+            updateRelayConfig(result.relay)
+            result
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -364,6 +417,18 @@ class EngineConnectionRepository(
         val session = current() ?: return null
         return try {
             withFailover(session) { client.syncMemories(it, lamport, items) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Best-effort encrypted API-key pull; null keeps the local synced keys. */
+    suspend fun syncKeys(): EngineKeySyncResult? {
+        val session = current() ?: return null
+        return try {
+            withFailover(session) { client.syncKeys(it) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {

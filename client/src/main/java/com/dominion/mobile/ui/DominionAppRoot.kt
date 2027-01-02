@@ -64,6 +64,7 @@ import com.dominion.mobile.ui.screens.settings.AccountScreen
 import com.dominion.mobile.ui.screens.settings.CloudAccountScreen
 import com.dominion.mobile.ui.screens.settings.EngineConnectScreen
 import com.dominion.mobile.ui.screens.settings.LocalModelScreen
+import com.dominion.mobile.ui.screens.settings.KeySyncScreen
 import com.dominion.mobile.ui.screens.settings.AppearanceScreen
 import com.dominion.mobile.ui.screens.settings.BlockedUsersScreen
 import com.dominion.mobile.ui.screens.settings.EditProfileScreen
@@ -455,6 +456,9 @@ fun DominionAppRoot(vm: AppViewModel) {
             }
             composable(Routes.LOCAL_MODELS) {
                 LocalModelScreen(onBack = { nav.popBackStack() })
+            }
+            composable(Routes.KEY_SYNC) {
+                KeySyncScreen(onBack = { nav.popBackStack() })
             }
             composable(Routes.ACCOUNT) {
                 AccountScreen(

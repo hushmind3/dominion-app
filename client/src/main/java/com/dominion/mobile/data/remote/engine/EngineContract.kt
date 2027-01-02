@@ -8,13 +8,36 @@ import java.util.UUID
 class EngineRequestException(val status: Int, val code: String) : java.io.IOException(code)
 
 /** PC identity/documents projected for the phone's local MD files. */
+/** Self-hosted relay coordinates learned from the paired PC. */
+data class EngineRelayConfig(
+    val url: String,
+    val room: String,
+    val secret: String,
+    val token: String = ""
+) {
+    fun validatedOrNull(): EngineRelayConfig? {
+        val cleanUrl = url.trim().trimEnd('/')
+        val okUrl = cleanUrl.length in 8..200 &&
+            (cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) &&
+            cleanUrl.none { it.isWhitespace() || it.isISOControl() || it == '?' || it == '#' || it == '@' } &&
+            !cleanUrl.contains("..")
+        val okRoom = room.matches(Regex("^[A-Za-z0-9_-]{8,64}$"))
+        val okSecret = secret.matches(Regex("^[A-Za-z0-9_-]{16,128}$"))
+        val okToken = token.length <= 256 && token.none { it.isISOControl() || it.isWhitespace() }
+        return if (okUrl && okRoom && okSecret && okToken) copy(url = cleanUrl) else null
+    }
+
+    override fun toString(): String = "EngineRelayConfig(url=$url, room=$room, secret=[redacted])"
+}
+
 data class EngineIdentityDocs(
     val soul: String = "",
     val user: String = "",
     val memory: String = "",
     val skills: String = "",
     val docs: String = "",
-    val updatedAt: String = ""
+    val updatedAt: String = "",
+    val relay: EngineRelayConfig? = null
 ) {
     override fun toString(): String =
         "EngineIdentityDocs(soul=${soul.length}, user=${user.length}, memory=${memory.length}, skills=${skills.length}, docs=${docs.length})"
@@ -35,7 +58,8 @@ data class EngineSyncResult(
     val lamport: Long,
     val hasMore: Boolean,
     val docs: Map<String, String>,
-    val ops: List<EngineSyncOp>
+    val ops: List<EngineSyncOp>,
+    val relay: EngineRelayConfig? = null
 )
 
 /** One structured phone memory pushed to the PC memory ledger. */
@@ -64,6 +88,21 @@ data class EngineMemorySyncResult(
     val lamport: Long,
     val items: List<EngineMemoryItem>,
     val deletedIds: Set<String>
+)
+
+/** One end-to-end encrypted API-key item from the PC key-sync ledger. */
+data class EngineKeyItem(
+    val id: String,
+    val ciphertext: String,
+    val lamport: Long,
+    val updatedAt: String
+)
+
+/** Result of one phone <- PC encrypted key sync pull. */
+data class EngineKeySyncResult(
+    val enabled: Boolean,
+    val check: String,
+    val items: List<EngineKeyItem>
 )
 
 /** One PC chat session that the paired phone can list and continue. */
@@ -332,7 +371,11 @@ data class EngineSession(
     val tier: String,
     val pairedAt: Long,
     /** Optional second reachable origin (e.g. Tailscale ts.net for a LAN pair). */
-    val fallbackOrigin: String? = null
+    val fallbackOrigin: String? = null,
+    /** Self-hosted relay coordinates for off-LAN/off-Tailscale fallback. */
+    val relay: EngineRelayConfig? = null,
+    /** Transient (not persisted): route this attempt through [relay]. */
+    @Transient val relayRoute: Boolean = false
 ) {
     fun validated(): EngineSession {
         require(validDeviceToken(token)) { "invalid_token" }
@@ -341,6 +384,7 @@ data class EngineSession(
         require(UUID.fromString(deviceId).toString() == deviceId) { "invalid_device" }
         require(name.isNotEmpty() && name.length <= 40 && name.none { it.isISOControl() }) { "invalid_name" }
         require(pairedAt >= 0) { "invalid_session" }
+        relay?.let { require(it.validatedOrNull() == it) { "invalid_relay" } }
         val fallback = fallbackOrigin
         if (fallback != null) {
             require(fallback != origin) { "invalid_fallback" }

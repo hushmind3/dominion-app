@@ -1667,6 +1667,9 @@ class RemoteBackedRepository(
             try { memoryLock.withLock { syncMemoriesLocked() } }
             catch(cancelled:CancellationException){throw cancelled}
             catch(_:Exception){}
+            try { mobileCloud?.syncKeysFromEngine() }
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){}
             try { syncPcConversations() }
             catch(cancelled:CancellationException){throw cancelled}
             catch(_:Exception){ok=false}
